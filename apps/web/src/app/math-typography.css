@@ -1,0 +1,32 @@
+/* Formula typography: KaTeX owns symbol fonts; never set a font-family on KaTeX nodes. */
+.sp-math {
+  min-width: 0;
+  max-width: 100%;
+  font-family: var(--sp-font-body);
+  overflow-wrap: break-word;
+}
+
+.sp-math .katex {
+  font-size: 1.04em;
+  color: inherit;
+}
+
+.sp-math .katex-display {
+  display: block;
+  max-width: 100%;
+  margin: 0.6rem 0;
+  padding: 0.3rem 0 0.4rem;
+  overflow-x: auto;
+  overflow-y: visible;
+  line-height: normal;
+  scrollbar-width: thin;
+}
+
+.sp-math .katex-error {
+  color: rgb(var(--ember));
+}
+
+.sp-math-block-card {
+  min-width: 0;
+  max-width: 100%;
+}

@@ -1,0 +1,13 @@
+{
+  "name": "@scholarpulse/shared",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Shared TypeScript contracts for ScholarPulse web + API",
+  "types": "src/index.ts",
+  "main": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./contracts": "./contracts.ts"
+  }
+}

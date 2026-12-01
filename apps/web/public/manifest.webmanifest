@@ -1,0 +1,24 @@
+{
+  "name": "智脉笔记",
+  "short_name": "智脉笔记",
+  "description": "多模态时空可验证学习引擎：课堂音频、板书、PPT 与手写推导对齐成可追溯证据链。",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F4F6FB",
+  "theme_color": "#F4F6FB",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

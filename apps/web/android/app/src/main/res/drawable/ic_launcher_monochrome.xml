@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 笔记本外轮廓与书签 + 中央声波脉搏（Android 13+ Material You 单色主题图标） -->
+    <path
+        android:fillColor="#000000"
+        android:fillType="evenOdd"
+        android:pathData="M38,28 L68,28 C71.3,28 74,30.7 74,34 L74,74 C74,77.3 71.3,80 68,80 L38,80 C33.6,80 30,76.4 30,72 L30,36 C30,31.6 33.6,28 38,28 Z M38.5,32 C36,32 34,34 34,36.5 L34,71.5 C34,74 36,76 38.5,76 L67.5,76 C68.9,76 70,74.9 70,73.5 L70,34.5 C70,33.1 68.9,32 67.5,32 Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M39,30 L41.5,30 L41.5,78 L39,78 Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M59,30 L67,30 L67,41 L63,38.2 L59,41 Z" />
+    <!-- 声波脉搏（7条竖柱） -->
+    <path android:fillColor="#000000" android:pathData="M44,52.5 A1.5,1.5 0 1,1 44,55.5 A1.5,1.5 0 1,1 44,52.5 Z" />
+    <path android:fillColor="#000000" android:pathData="M47.5,49 L49.8,49 L49.8,59 L47.5,59 Z" />
+    <path android:fillColor="#000000" android:pathData="M51.5,45.5 L53.8,45.5 L53.8,62.5 L51.5,62.5 Z" />
+    <path android:fillColor="#000000" android:pathData="M55.5,42 L57.9,42 L57.9,66 L55.5,66 Z" />
+    <path android:fillColor="#000000" android:pathData="M59.6,45.5 L61.9,45.5 L61.9,62.5 L59.6,62.5 Z" />
+    <path android:fillColor="#000000" android:pathData="M63.6,49 L65.9,49 L65.9,59 L63.6,59 Z" />
+    <path android:fillColor="#000000" android:pathData="M68,52.5 A1.5,1.5 0 1,1 68,55.5 A1.5,1.5 0 1,1 68,52.5 Z" />
+</vector>

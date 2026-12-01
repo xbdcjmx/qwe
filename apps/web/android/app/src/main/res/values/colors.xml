@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_text_primary">#0F172A</color>
+    <color name="widget_text_secondary">#475569</color>
+    <color name="widget_text_muted">#64748B</color>
+    <color name="widget_badge_text">#2563EB</color>
+    <color name="widget_refresh_text">#334155</color>
+    <color name="widget_accent_review">#7C3AED</color>
+    <color name="widget_accent_homework">#059669</color>
+    <color name="widget_accent_capture">#2563EB</color>
+    <color name="widget_accent_timetable">#D97706</color>
+</resources>

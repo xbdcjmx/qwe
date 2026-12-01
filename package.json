@@ -1,0 +1,17 @@
+{
+  "name": "scholarpulse",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "ScholarPulse monorepo root",
+  "workspaces": ["apps/web", "packages/shared"],
+  "scripts": {
+    "typecheck": "npm --prefix apps/web run typecheck",
+    "build": "npm --prefix apps/web run build",
+    "gate": "npm --prefix apps/web run typecheck && npm --prefix apps/web run build"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0"
+  }
+}

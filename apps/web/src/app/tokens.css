@@ -1,0 +1,162 @@
+/* Semantic design tokens: Optical Calm & Liquid Glass (Light / Dark) */
+:root {
+  /* 字体栈合规声明：仅调用操作系统原生 UI 字体与开源免费可商用字体（SIL OFL 1.1 / Apache-2.0），不打包任何未授权商用字体；数学公式由开源 KaTeX WOFF2（SIL OFL / MIT）独立渲染 */
+  --sp-font-system: system-ui, -apple-system, BlinkMacSystemFont, "HarmonyOS Sans SC", "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "Roboto", sans-serif;
+  --sp-font-body: var(--sp-font-system);
+  --sp-font-heading: var(--sp-font-system);
+  --sp-font-mono: ui-monospace, "Cascadia Mono", "JetBrains Mono", "Roboto Mono", "Noto Sans Mono", monospace;
+
+  /* Unified radius hierarchy */
+  --sp-radius-card: 20px;
+  --sp-radius-panel: 14px;
+  --sp-radius-pill: 9999px;
+
+  /* Calibrated neutral canvas & borderless card surfaces */
+  --sp-canvas: 244 246 251;
+  --sp-surface: 255 255 255;
+  --sp-surface-muted: 235 238 245;
+  --sp-surface-raised: 255 255 255;
+  --sp-text: 19 22 30;
+  --sp-text-muted: 84 91 106;
+  --sp-text-subtle: 126 133 149;
+  --sp-border: 225 229 238;
+  --sp-border-strong: 195 202 215;
+
+  /* Single primary accent: Academic Prussian Blue */
+  --sp-focus-ring: 28 66 166;
+  --sp-primary: 28 66 166;
+  --sp-primary-hover: 20 48 122;
+  --sp-on-primary: 255 255 255;
+
+  /* Liquid Glass tokens */
+  --sp-glass-bg: rgba(255, 255, 255, 0.76);
+  --sp-glass-bg-strong: rgba(255, 255, 255, 0.88);
+  --sp-glass-border: rgba(255, 255, 255, 0.78);
+  --sp-glass-outer-ring: rgba(15, 23, 42, 0.065);
+  --sp-glass-highlight: rgba(255, 255, 255, 0.94);
+  --sp-glass-shadow: 0 12px 32px -8px rgba(15, 23, 42, 0.11), 0 2px 8px -2px rgba(15, 23, 42, 0.05);
+  --sp-glass-active-pill: rgba(28, 66, 166, 0.10);
+
+  /* Soft ambient card elevation */
+  --sp-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.035), 0 8px 24px -10px rgba(15, 23, 42, 0.065);
+  --sp-shadow-hero: 0 16px 36px -12px rgba(28, 66, 166, 0.34), 0 4px 12px -4px rgba(15, 23, 42, 0.12);
+
+  /* Semantic status colors */
+  --sp-danger-fg: 190 36 45;
+  --sp-danger-bg: 254 242 242;
+  --sp-danger-border: 252 165 165;
+  --sp-warning-fg: 161 98 7;
+  --sp-warning-bg: 254 249 195;
+  --sp-warning-border: 250 204 21;
+  --sp-success-fg: 21 128 61;
+  --sp-success-bg: 240 253 244;
+  --sp-success-border: 187 247 208;
+  --sp-info-fg: 28 66 166;
+  --sp-info-bg: 239 246 255;
+  --sp-info-border: 191 219 254;
+  --sp-ink-strong: 18 18 20;
+  --sp-ink-stroke: 63 63 70;
+
+  /* Solid action colors */
+  --sp-solid-danger: 190 36 45;
+  --sp-solid-success: 21 128 61;
+  --sp-solid-info: 28 66 166;
+  --sp-solid-neutral: 63 63 70;
+  --sp-on-solid: 255 255 255;
+
+  /* Compatibility palette */
+  --ink-50: 242 243 247;
+  --ink-100: 234 236 242;
+  --ink-200: 226 229 236;
+  --ink-300: 196 201 212;
+  --ink-400: 132 137 150;
+  --ink-500: 88 92 104;
+  --ink-600: 63 63 70;
+  --ink-700: 39 39 42;
+  --ink-800: 20 21 26;
+  --ink-900: 14 14 16;
+  --indigo: 28 66 166;
+  --indigo-dark: 20 48 122;
+  --indigo-soft: 239 246 255;
+  --ember: 194 105 24;
+  --ember-soft: 254 243 199;
+  --sage: 21 128 61;
+  --sage-soft: 240 253 244;
+  --paper: #f2f3f7;
+  --paper-deep: #eaecef;
+  --surface: 255 255 255;
+  --rule: rgba(20, 21, 26, 0.06);
+  --ink: #14151a;
+}
+
+.dark {
+  --sp-canvas: 14 14 16;
+  --sp-surface: 26 26 30;
+  --sp-surface-muted: 36 36 42;
+  --sp-surface-raised: 32 32 38;
+  --sp-text: 244 244 247;
+  --sp-text-muted: 182 187 198;
+  --sp-text-subtle: 148 154 168;
+  --sp-border: 52 56 68;
+  --sp-border-strong: 78 83 98;
+  --sp-focus-ring: 102 146 255;
+  --sp-primary: 102 146 255;
+  --sp-primary-hover: 128 164 255;
+  --sp-on-primary: 14 14 16;
+
+  /* Dark Liquid Glass tokens */
+  --sp-glass-bg: rgba(28, 30, 36, 0.72);
+  --sp-glass-bg-strong: rgba(28, 30, 36, 0.86);
+  --sp-glass-border: rgba(255, 255, 255, 0.12);
+  --sp-glass-outer-ring: rgba(0, 0, 0, 0.45);
+  --sp-glass-highlight: rgba(255, 255, 255, 0.18);
+  --sp-glass-shadow: 0 16px 36px -8px rgba(0, 0, 0, 0.55), 0 2px 10px -2px rgba(0, 0, 0, 0.35);
+  --sp-glass-active-pill: rgba(102, 146, 255, 0.18);
+
+  --sp-shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 8px 24px -10px rgba(0, 0, 0, 0.45);
+  --sp-shadow-hero: 0 18px 40px -12px rgba(20, 48, 122, 0.55);
+
+  --sp-danger-fg: 248 113 113;
+  --sp-danger-bg: 69 10 10;
+  --sp-danger-border: 153 27 27;
+  --sp-warning-fg: 250 204 21;
+  --sp-warning-bg: 66 32 6;
+  --sp-warning-border: 161 98 7;
+  --sp-success-fg: 74 222 128;
+  --sp-success-bg: 5 46 22;
+  --sp-success-border: 22 101 52;
+  --sp-info-fg: 102 146 255;
+  --sp-info-bg: 30 41 68;
+  --sp-info-border: 59 86 148;
+  --sp-ink-strong: 250 250 252;
+  --sp-ink-stroke: 212 212 216;
+
+  --sp-solid-danger: 190 36 45;
+  --sp-solid-success: 21 128 61;
+  --sp-solid-info: 102 146 255;
+  --sp-solid-neutral: 82 82 91;
+  --sp-on-solid: 255 255 255;
+
+  --ink-50: 20 21 26;
+  --ink-100: 36 36 42;
+  --ink-200: 46 48 56;
+  --ink-300: 68 71 82;
+  --ink-400: 114 118 130;
+  --ink-500: 162 165 176;
+  --ink-600: 212 212 216;
+  --ink-700: 228 228 231;
+  --ink-800: 244 244 247;
+  --ink-900: 250 250 252;
+  --indigo: 102 146 255;
+  --indigo-dark: 67 97 238;
+  --indigo-soft: 30 41 68;
+  --ember: 245 158 11;
+  --ember-soft: 69 41 12;
+  --sage: 74 222 128;
+  --sage-soft: 20 48 30;
+  --paper: #0e0e10;
+  --paper-deep: #1a1a1e;
+  --surface: 26 26 30;
+  --rule: rgba(255, 255, 255, 0.07);
+  --ink: #f4f4f7;
+}

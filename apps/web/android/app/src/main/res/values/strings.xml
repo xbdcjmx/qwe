@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">智脉笔记</string>
+    <string name="title_activity_main">智脉笔记</string>
+    <string name="package_name">com.scholarpulse.app</string>
+    <string name="custom_url_scheme">com.scholarpulse.app</string>
+    <string name="widget_name">智脉笔记 · 课表脉搏</string>
+    <string name="widget_description">桌面实时查看下节课倒计时、待复习闪卡与待交作业，一键进入课堂录记</string>
+</resources>
