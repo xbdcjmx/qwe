@@ -371,6 +371,15 @@ echo "WEB_DEPLOYED_OK"
         & npm --prefix apps/web run cap:sync
         if ($LASTEXITCODE -ne 0) { throw "cap sync android 失败。" }
 
+        $apkChunkDir = Join-Path $Root "apps\web\android\app\src\main\assets\public\_next\static\chunks"
+        $bakedHit = Get-ChildItem -Path $apkChunkDir -Recurse -Filter "*.js" -ErrorAction SilentlyContinue |
+            Select-String -SimpleMatch $BaseUrl -List |
+            Select-Object -First 1
+        if (-not $bakedHit) {
+            throw "校验失败：Android 静态资源中未检测到云端后端地址 $BaseUrl，已中止打 APK 以免产出空地址安装包。"
+        }
+        Write-Host "已确认 Android 内置资源已写入云端地址: $BaseUrl" -ForegroundColor Green
+
         $env:JAVA_HOME = $tc.Jdk
         $env:ANDROID_HOME = $tc.Sdk
         $env:ANDROID_SDK_ROOT = $tc.Sdk
@@ -408,10 +417,14 @@ echo "WEB_DEPLOYED_OK"
         }
         $apkFile = $apkCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
         if (-not $apkFile) { throw "未找到生成的 APK 文件。" }
-        $item = Get-Item $apkFile
-        $sha = (Get-FileHash $apkFile -Algorithm SHA256).Hash
+        $releaseArtifactDir = Join-Path $Root "artifacts"
+        New-Item -ItemType Directory -Force -Path $releaseArtifactDir | Out-Null
+        $publishedApk = Join-Path $releaseArtifactDir "智脉笔记.apk"
+        Copy-Item -LiteralPath $apkFile -Destination $publishedApk -Force
+        $item = Get-Item $publishedApk
+        $sha = (Get-FileHash $publishedApk -Algorithm SHA256).Hash
         Write-Host ""
-        Write-Host "APK 编译完成：" -ForegroundColor Green
+        Write-Host "APK 编译并同步至 artifacts 完成：" -ForegroundColor Green
         Write-Host "  文件: $($item.FullName)"
         Write-Host "  大小: $([math]::Round($item.Length / 1MB, 2)) MB"
         Write-Host "  SHA256: $sha"

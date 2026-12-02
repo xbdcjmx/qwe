@@ -410,7 +410,7 @@ export function SessionWorkspace({ sessionId }: { sessionId: string }) {
   }, [load]);
 
   useEffect(() => {
-    const accountId = getAuthSession()?.account.id;
+    const accountId = getAuthSession()?.account?.id;
     if (!accountId) return;
     connect(accountId, "tablet");
     return () => disconnect();

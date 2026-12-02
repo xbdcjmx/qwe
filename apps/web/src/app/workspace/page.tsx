@@ -115,7 +115,7 @@ export default function WorkspacePage() {
   }, [load]);
 
   useEffect(() => {
-    const accountId = getAuthSession()?.account.id;
+    const accountId = getAuthSession()?.account?.id;
     if (!accountId) return;
     connect(accountId, "desktop");
     return () => disconnect();

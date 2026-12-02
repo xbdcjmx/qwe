@@ -48,6 +48,7 @@ import type {
 } from "./types";
 import type { FlashcardOut, TimetableImagePreview } from "@scholarpulse/shared";
 
+import { Capacitor } from "@capacitor/core";
 import { getApiBase, readServerOverride } from "./server-connection";
 import { authHeaders, getAuthSession } from "./auth-session";
 
@@ -352,6 +353,29 @@ async function perform<T>(
 
   const resolvedRequestId = requestId ?? generateRequestId();
   const url = resolveUrl(path);
+  if (
+    typeof window !== "undefined" &&
+    Capacitor.isNativePlatform() &&
+    !/^https?:\/\//i.test(url)
+  ) {
+    throw new ApiError(
+      "CONFIGURATION_REQUIRED",
+      "手机端尚未配置后端服务器地址，请在「我的 → 后端连接」中填写服务器地址并保存。",
+      0,
+      undefined,
+      {
+        view: {
+          errorCode: "CONFIGURATION_REQUIRED",
+          status: 0,
+          detail: "手机端尚未配置后端服务器地址，请在「我的 → 后端连接」中填写服务器地址并保存。",
+          requestId: resolvedRequestId,
+          category: "auth",
+        },
+        category: "auth",
+        requestId: resolvedRequestId,
+      },
+    );
+  }
   const headers = authHeaders(init.headers, url);
   headers.set("X-Request-ID", resolvedRequestId);
   if (idempotencyKey) headers.set("Idempotency-Key", idempotencyKey);
@@ -423,7 +447,34 @@ async function perform<T>(
     };
   }
 
+  const contentType = (response.headers.get("content-type") || "").toLowerCase();
   const text = await response.text();
+  const trimmedText = text.trimStart();
+  const looksLikeHtml =
+    contentType.includes("text/html") ||
+    trimmedText.startsWith("<!DOCTYPE") ||
+    trimmedText.startsWith("<!doctype") ||
+    /^<html[\s>]/i.test(trimmedText);
+  if (looksLikeHtml) {
+    throw new ApiError(
+      "INVALID_API_RESPONSE",
+      "未能连接到正确的后端接口（返回了网页内容），请核对「我的 → 后端连接」中的服务器地址。",
+      502,
+      undefined,
+      {
+        view: {
+          errorCode: "INVALID_API_RESPONSE",
+          status: 502,
+          detail: "未能连接到正确的后端接口（返回了网页内容），请核对「我的 → 后端连接」中的服务器地址。",
+          requestId: resolvedRequestId,
+          category: "network",
+        },
+        category: "network",
+        requestId: resolvedRequestId,
+      },
+    );
+  }
+
   let data: T;
   if (!text) {
     data = undefined as T;
@@ -431,7 +482,23 @@ async function perform<T>(
     try {
       data = JSON.parse(text) as T;
     } catch {
-      data = text as unknown as T;
+      throw new ApiError(
+        "INVALID_API_RESPONSE",
+        "后端返回数据格式异常，请稍后重试或核对服务器地址。",
+        502,
+        undefined,
+        {
+          view: {
+            errorCode: "INVALID_API_RESPONSE",
+            status: 502,
+            detail: "后端返回数据格式异常，请稍后重试或核对服务器地址。",
+            requestId: resolvedRequestId,
+            category: "server",
+          },
+          category: "server",
+          requestId: resolvedRequestId,
+        },
+      );
     }
   }
   return {

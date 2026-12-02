@@ -45,6 +45,7 @@ import type { UsageStatsOut } from "@/lib/types";
 import {
   clearAccountStorage,
   getAuthSession,
+  isValidAuthSession,
   removeAuthSession,
   saveAuthSession,
   updateAuthAccount,
@@ -270,8 +271,10 @@ export default function SettingsPage() {
     setUser(session.account);
     typedCall<Account>("/auth/me")
       .then((fresh) => {
-        setUser(fresh);
-        updateAuthAccount(fresh);
+        if (fresh && typeof fresh === "object" && typeof fresh.id === "string" && fresh.id) {
+          setUser(fresh);
+          updateAuthAccount(fresh);
+        }
       })
       .catch((error) => {
         if (error instanceof ApiError && error.status === 401) {
@@ -321,6 +324,10 @@ export default function SettingsPage() {
   /** 向目标邮箱请求发送验证码并启动冷却倒计时。 */
   async function handleSendCode() {
     if (codeBusy || codeCooldown > 0) return;
+    if (isNative() && !getApiBase()) {
+      setAuthError("手机端尚未配置后端服务器地址，请先关闭弹窗，在下方「后端连接」中填写地址并保存。");
+      return;
+    }
     const email = authEmail.trim();
     if (!email || !email.includes("@")) {
       setAuthError("请先输入有效的邮箱地址。");
@@ -337,6 +344,9 @@ export default function SettingsPage() {
         method: "POST",
         body: JSON.stringify({ email, purpose }),
       });
+      if (!res || typeof res !== "object" || typeof res.sent !== "boolean") {
+        throw new Error("服务端返回异常，请核对「后端连接」地址后重试。");
+      }
       setCodeCooldown(res.cooldownSec || 60);
       if (res.delivery === "dev_preview" && res.debugCode) {
         setPreviewCodeHint(res.debugCode);
@@ -355,6 +365,10 @@ export default function SettingsPage() {
   async function handleAuthSubmit(event: React.FormEvent) {
     event.preventDefault();
     if (authBusy) return;
+    if (isNative() && !getApiBase()) {
+      setAuthError("手机端尚未配置后端服务器地址，请先关闭弹窗，在下方「后端连接」中填写地址并保存。");
+      return;
+    }
     const email = authEmail.trim();
     if (!email) {
       setAuthError("请输入邮箱地址。");
@@ -365,7 +379,7 @@ export default function SettingsPage() {
     setAuthStatusMsg(null);
     try {
       if (authTab === "reset") {
-        await typedCall<{ reset: boolean }>("/auth/reset-password", {
+        const resetRes = await typedCall<{ reset: boolean }>("/auth/reset-password", {
           method: "POST",
           body: JSON.stringify({
             email,
@@ -373,6 +387,9 @@ export default function SettingsPage() {
             newPassword: authPassword,
           }),
         });
+        if (!resetRes || typeof resetRes !== "object" || !resetRes.reset) {
+          throw new Error("密码重置响应异常，请核对后端地址后重试。");
+        }
         setAuthTab("login");
         setLoginMethod("password");
         setAuthCode("");
@@ -406,6 +423,10 @@ export default function SettingsPage() {
             ...(regSchool.trim() ? { school: regSchool.trim() } : {}),
           }),
         });
+      }
+
+      if (!isValidAuthSession(session)) {
+        throw new Error("登录响应格式异常，请核对「后端连接」中的服务器地址是否正确。");
       }
 
       saveAuthSession(session);

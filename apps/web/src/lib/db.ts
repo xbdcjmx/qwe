@@ -183,7 +183,7 @@ let instance: ScholarPulseDB | null = null;
 
 /** 处理databasename。 */
 function databaseName(): string {
-  const accountId = getAuthSession()?.account.id;
+  const accountId = getAuthSession()?.account?.id;
   return accountId ? `scholarpulse-account-${accountId}` : "scholarpulse";
 }
 

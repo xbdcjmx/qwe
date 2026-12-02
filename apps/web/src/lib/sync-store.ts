@@ -199,7 +199,7 @@ export const useSyncStore = create<SyncState>((set, get) => {
 
     connect: (userId: string, device: string) => {
       if (typeof window === "undefined") return;
-      if (getAuthSession()?.account.id !== userId) return;
+      if (getAuthSession()?.account?.id !== userId) return;
       const existing = get().socket;
       if (
         existing &&

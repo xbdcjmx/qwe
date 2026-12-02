@@ -142,7 +142,7 @@ export async function exportBlobFile(
       };
     }
     const data = await blobToBase64(blob);
-    const path = `exports/${getAuthSession()?.account.id ?? "local"}/${filename}`;
+    const path = `exports/${getAuthSession()?.account?.id ?? "local"}/${filename}`;
     await Filesystem.writeFile({
       path,
       data,
