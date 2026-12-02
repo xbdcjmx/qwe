@@ -24,6 +24,7 @@ import {
 
 import { AppShell } from "@/components/app-shell";
 import { InlineErrorBanner } from "@/components/inline-alert";
+import { Dialog } from "@/components/ui/dialog";
 import { exportTimetable } from "@/lib/export-service";
 import { TimetableImagePreview } from "@/components/timetable-image-preview";
 import {
@@ -99,6 +100,13 @@ function TimetableManageInner() {
   const [imagePreview, setImagePreview] = useState<ImagePreview | null>(null);
   const [previewTitle, setPreviewTitle] = useState("核对截图识别结果");
   const [docParsing, setDocParsing] = useState(false);
+  const [pendingOverwrite, setPendingOverwrite] = useState<{
+    kind: "csv" | "ics" | "share";
+    text: string;
+    coursesToImport?: NormalizedCourse[];
+    label: string;
+  } | null>(null);
+  const [overwriteBusy, setOverwriteBusy] = useState(false);
 
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const csvInputRef = useRef<HTMLInputElement | null>(null);
@@ -262,7 +270,6 @@ function TimetableManageInner() {
     if (!shareText.trim()) return;
     setErrorMsg(null);
     try {
-      const sem = await ensureSemesterExists();
       const trimmed = shareText.trim();
       let coursesToImport: NormalizedCourse[] = [];
       if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
@@ -295,19 +302,82 @@ function TimetableManageInner() {
         setErrorMsg("未识别出有效分享课表内容，请检查格式后重试。");
         return;
       }
-      const res = await importSemesterCourses(sem.id, {
-        semesterId: sem.id,
-        source: "qrcode",
-        importMode: "merge",
-        courses: coursesToImport,
-      });
-      setQuickImportOpen(false);
-      setShareText("");
-      router.push(
-        `/timetable?semesterId=${encodeURIComponent(sem.id)}&imported=1&count=${res.importedCount}&replaced=${res.replacedCount}`,
-      );
+      const nextPayload = {
+        kind: "share" as const,
+        text: trimmed,
+        coursesToImport,
+        label: `分享口令（${coursesToImport.length} 门排课）`,
+      };
+      if (courseCount > 0) {
+        setPendingOverwrite(nextPayload);
+        return;
+      }
+      await executeDirectImport(nextPayload, false);
     } catch (err) {
       setErrorMsg(errorMessage(err).message);
+    }
+  };
+
+  const executeDirectImport = async (
+    payload: {
+      kind: "csv" | "ics" | "share";
+      text: string;
+      coursesToImport?: NormalizedCourse[];
+      label: string;
+    },
+    replaceExisting: boolean,
+  ) => {
+    setErrorMsg(null);
+    setErrorHint(null);
+    setOverwriteBusy(true);
+    try {
+      if (payload.kind === "share") {
+        const sem = await ensureSemesterExists();
+        const res = await importSemesterCourses(sem.id, {
+          semesterId: sem.id,
+          source: "qrcode",
+          importMode: replaceExisting ? "overwrite_all" : "merge",
+          courses: payload.coursesToImport ?? [],
+        });
+        setQuickImportOpen(false);
+        setShareText("");
+        setPendingOverwrite(null);
+        router.push(
+          `/timetable?semesterId=${encodeURIComponent(sem.id)}&imported=1&count=${res.importedCount}&replaced=${replaceExisting ? Math.max(res.replacedCount, courseCount) : res.replacedCount}`,
+        );
+      } else if (payload.kind === "csv") {
+        const res = await importTimetableCsv(payload.text, {
+          replaceExisting,
+          semesterId: activeSemester?.id,
+        });
+        void syncRemindersAndWidget().catch(() => {});
+        setQuickImportOpen(false);
+        setPendingOverwrite(null);
+        router.push(
+          activeSemester
+            ? `/timetable?semesterId=${encodeURIComponent(activeSemester.id)}&imported=1&count=${res.importedCount}&replaced=${replaceExisting ? courseCount : 0}`
+            : `/timetable?imported=1&count=${res.importedCount}&replaced=${replaceExisting ? courseCount : 0}`,
+        );
+      } else {
+        const res = await importTimetableIcs(payload.text, {
+          replaceExisting,
+          semesterId: activeSemester?.id,
+        });
+        void syncRemindersAndWidget().catch(() => {});
+        setQuickImportOpen(false);
+        setPendingOverwrite(null);
+        router.push(
+          activeSemester
+            ? `/timetable?semesterId=${encodeURIComponent(activeSemester.id)}&imported=1&count=${res.importedCount}&replaced=${replaceExisting ? courseCount : 0}`
+            : `/timetable?imported=1&count=${res.importedCount}&replaced=${replaceExisting ? courseCount : 0}`,
+        );
+      }
+    } catch (err) {
+      const info = errorMessage(err);
+      setErrorMsg(info.message);
+      setErrorHint(info.hint ?? null);
+    } finally {
+      setOverwriteBusy(false);
     }
   };
 
@@ -400,14 +470,16 @@ function TimetableManageInner() {
     setErrorHint(null);
     try {
       const text = await file.text();
-      const res = await importTimetableCsv(text);
-      void syncRemindersAndWidget().catch(() => {});
-      setQuickImportOpen(false);
-      router.push(
-        activeSemester
-          ? `/timetable?semesterId=${encodeURIComponent(activeSemester.id)}&imported=1&count=${res.importedCount}`
-          : `/timetable?imported=1&count=${res.importedCount}`,
-      );
+      const nextPayload = {
+        kind: "csv" as const,
+        text,
+        label: `CSV 文件（${file.name}）`,
+      };
+      if (courseCount > 0) {
+        setPendingOverwrite(nextPayload);
+        return;
+      }
+      await executeDirectImport(nextPayload, false);
     } catch (err) {
       const info = errorMessage(err);
       setErrorMsg(info.message);
@@ -424,14 +496,16 @@ function TimetableManageInner() {
     setErrorHint(null);
     try {
       const text = await file.text();
-      const res = await importTimetableIcs(text);
-      void syncRemindersAndWidget().catch(() => {});
-      setQuickImportOpen(false);
-      router.push(
-        activeSemester
-          ? `/timetable?semesterId=${encodeURIComponent(activeSemester.id)}&imported=1&count=${res.importedCount}`
-          : `/timetable?imported=1&count=${res.importedCount}`,
-      );
+      const nextPayload = {
+        kind: "ics" as const,
+        text,
+        label: `.ics 日历文件（${file.name}）`,
+      };
+      if (courseCount > 0) {
+        setPendingOverwrite(nextPayload);
+        return;
+      }
+      await executeDirectImport(nextPayload, false);
     } catch (err) {
       const info = errorMessage(err);
       setErrorMsg(info.message);
@@ -928,17 +1002,59 @@ function TimetableManageInner() {
             preview={imagePreview}
             title={previewTitle}
             semesterId={activeSemester?.id}
+            existingCourseCount={courseCount}
             onClose={() => setImagePreview(null)}
-            onImported={(importedCount) => {
+            onImported={(importedCount, _skipped, replaced) => {
               setImagePreview(null);
               router.push(
                 activeSemester
-                  ? `/timetable?semesterId=${encodeURIComponent(activeSemester.id)}&imported=1&count=${importedCount}`
-                  : `/timetable?imported=1&count=${importedCount}`,
+                  ? `/timetable?semesterId=${encodeURIComponent(activeSemester.id)}&imported=1&count=${importedCount}&replaced=${replaced ? courseCount : 0}`
+                  : `/timetable?imported=1&count=${importedCount}&replaced=${replaced ? courseCount : 0}`,
               );
             }}
           />
         ) : null}
+
+        <Dialog
+          open={pendingOverwrite !== null}
+          onClose={() => {
+            if (!overwriteBusy) setPendingOverwrite(null);
+          }}
+          title="已有课程，是否覆盖原课表？"
+          description={
+            pendingOverwrite
+              ? `当前学期已有 ${courseCount} 门排课。即将导入 ${pendingOverwrite.label}，请选择覆盖原有课表或追加合并。`
+              : undefined
+          }
+          preventBackdropClose={overwriteBusy}
+        >
+          <div className="flex flex-col gap-2.5 pt-1">
+            <button
+              type="button"
+              disabled={overwriteBusy}
+              onClick={() => pendingOverwrite && void executeDirectImport(pendingOverwrite, true)}
+              className="pressable inline-flex min-h-[44px] w-full items-center justify-center rounded-2xl bg-rose-600 px-4 text-[13.5px] font-semibold text-white transition hover:bg-rose-700 disabled:opacity-50"
+            >
+              {overwriteBusy ? "正在导入…" : "覆盖原有课表（清空旧排课后导入）"}
+            </button>
+            <button
+              type="button"
+              disabled={overwriteBusy}
+              onClick={() => pendingOverwrite && void executeDirectImport(pendingOverwrite, false)}
+              className="liquid-glass-primary pressable inline-flex min-h-[44px] w-full items-center justify-center rounded-2xl px-4 text-[13.5px] font-semibold disabled:opacity-50"
+            >
+              追加合并（保留原有课程）
+            </button>
+            <button
+              type="button"
+              disabled={overwriteBusy}
+              onClick={() => setPendingOverwrite(null)}
+              className="btn-ghost w-full"
+            >
+              取消
+            </button>
+          </div>
+        </Dialog>
       </div>
     </AppShell>
   );

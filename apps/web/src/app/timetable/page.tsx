@@ -6,6 +6,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Download,
   FileSpreadsheet,
@@ -45,6 +47,7 @@ import {
   updateSemesterCourse,
 } from "@/lib/api";
 import { normalizeImageForVision, pickImageViaCapacitorCamera } from "@/lib/image-normalize";
+import { hapticTap } from "@/lib/haptics";
 import { isNativeApp } from "@/lib/native-capabilities";
 import { syncRemindersAndWidget } from "@/lib/study-reminders";
 import { useAppNav } from "@/components/NavigationStackProvider";
@@ -57,7 +60,7 @@ import {
   SemesterManageDrawer,
   SetupBanner,
 } from "@/components/timetable-modals";
-import type { CourseGridCluster } from "@/lib/timetable-domain";
+import type { CourseGridCluster, CourseWithWeekFlag } from "@/lib/timetable-domain";
 import {
   buildCourseColorMap,
   calculateWeekStatus,
@@ -183,6 +186,24 @@ function TimetablePageInner() {
   const [imagePreview, setImagePreview] = useState<ImagePreview | null>(null);
   const [previewTitle, setPreviewTitle] = useState("核对截图识别结果");
   const [docParsing, setDocParsing] = useState(false);
+  const [pendingOverwrite, setPendingOverwrite] = useState<{
+    kind: "csv" | "ics" | "share";
+    text: string;
+    coursesToImport?: NormalizedCourse[];
+    label: string;
+  } | null>(null);
+  const [overwriteBusy, setOverwriteBusy] = useState(false);
+
+  // Left/Right swipe gesture for switching weeks
+  const [swipeOffset, setSwipeOffset] = useState(0);
+  const [swipeToast, setSwipeToast] = useState<string | null>(null);
+  const swipeToastTimerRef = useRef<number | null>(null);
+  const touchGestureRef = useRef<{
+    startX: number;
+    startY: number;
+    axis: "x" | "y" | null;
+    lastDx: number;
+  } | null>(null);
 
   // Post-import modal
   const [importModalState, setImportModalState] = useState<{
@@ -392,13 +413,22 @@ function TimetablePageInner() {
   };
 
   const handleDeleteCourse = async (course: NormalizedCourse) => {
-    if (!course.id) return;
+    const mergedIds = (course as CourseWithWeekFlag).mergedIds;
+    const idsToDelete =
+      mergedIds && mergedIds.length > 0
+        ? mergedIds
+        : course.id
+          ? [course.id]
+          : [];
+    if (idsToDelete.length === 0) return;
     setErrorMsg(null);
     try {
-      if (activeSemester) {
-        await deleteSemesterCourse(activeSemester.id, course.id);
-      } else {
-        await deleteTimetableSlot(course.id);
+      for (const id of idsToDelete) {
+        if (activeSemester) {
+          await deleteSemesterCourse(activeSemester.id, id);
+        } else {
+          await deleteTimetableSlot(id);
+        }
       }
       setActiveCluster(null);
       setNotice(`已删除课程「${course.name}」。`);
@@ -426,11 +456,78 @@ function TimetablePageInner() {
     );
   };
 
+  const executeDirectImport = async (
+    payload: {
+      kind: "csv" | "ics" | "share";
+      text: string;
+      coursesToImport?: NormalizedCourse[];
+      label: string;
+    },
+    replaceExisting: boolean,
+  ) => {
+    setErrorMsg(null);
+    setErrorHint(null);
+    setOverwriteBusy(true);
+    try {
+      if (payload.kind === "share") {
+        const sem = await ensureSemesterExists();
+        const res = await importSemesterCourses(sem.id, {
+          semesterId: sem.id,
+          source: "qrcode",
+          importMode: replaceExisting ? "overwrite_all" : "merge",
+          courses: payload.coursesToImport ?? [],
+        });
+        setQuickImportOpen(false);
+        setShareText("");
+        setPendingOverwrite(null);
+        setImportModalState({
+          open: true,
+          imported: res.importedCount,
+          replaced: replaceExisting ? Math.max(res.replacedCount, courses.length) : res.replacedCount,
+        });
+        await loadData(sem.id);
+      } else if (payload.kind === "csv") {
+        const res = await importTimetableCsv(payload.text, {
+          replaceExisting,
+          semesterId: activeSemester?.id,
+        });
+        void syncRemindersAndWidget().catch(() => {});
+        setQuickImportOpen(false);
+        setPendingOverwrite(null);
+        setNotice(
+          replaceExisting
+            ? `已覆盖原有课表，成功从 CSV 导入 ${res.importedCount} 节课程。`
+            : `成功从 CSV 导入 ${res.importedCount} 节课程。`,
+        );
+        await loadData(activeSemester?.id);
+      } else {
+        const res = await importTimetableIcs(payload.text, {
+          replaceExisting,
+          semesterId: activeSemester?.id,
+        });
+        void syncRemindersAndWidget().catch(() => {});
+        setQuickImportOpen(false);
+        setPendingOverwrite(null);
+        setNotice(
+          replaceExisting
+            ? `已覆盖原有课表，成功从 .ics 日历导入 ${res.importedCount} 节课程。`
+            : `成功从 .ics 日历导入 ${res.importedCount} 节课程。`,
+        );
+        await loadData(activeSemester?.id);
+      }
+    } catch (err) {
+      const info = errorMessage(err);
+      setErrorMsg(info.message);
+      setErrorHint(info.hint ?? null);
+    } finally {
+      setOverwriteBusy(false);
+    }
+  };
+
   const handleQuickShareImport = async () => {
     if (!shareText.trim()) return;
     setErrorMsg(null);
     try {
-      const sem = await ensureSemesterExists();
       const trimmed = shareText.trim();
       let coursesToImport: NormalizedCourse[] = [];
       if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
@@ -463,20 +560,17 @@ function TimetablePageInner() {
         setErrorMsg("未识别出有效分享课表内容，请检查格式后重试。");
         return;
       }
-      const res = await importSemesterCourses(sem.id, {
-        semesterId: sem.id,
-        source: "qrcode",
-        importMode: "merge",
-        courses: coursesToImport,
-      });
-      setQuickImportOpen(false);
-      setShareText("");
-      setImportModalState({
-        open: true,
-        imported: res.importedCount,
-        replaced: res.replacedCount,
-      });
-      await loadData(sem.id);
+      const nextPayload = {
+        kind: "share" as const,
+        text: trimmed,
+        coursesToImport,
+        label: `分享口令（${coursesToImport.length} 门排课）`,
+      };
+      if (courses.length > 0) {
+        setPendingOverwrite(nextPayload);
+        return;
+      }
+      await executeDirectImport(nextPayload, false);
     } catch (err) {
       setErrorMsg(errorMessage(err).message);
     }
@@ -571,11 +665,16 @@ function TimetablePageInner() {
     setErrorHint(null);
     try {
       const text = await file.text();
-      const res = await importTimetableCsv(text);
-      void syncRemindersAndWidget().catch(() => {});
-      setQuickImportOpen(false);
-      setNotice(`成功从 CSV 导入 ${res.importedCount} 节课程。`);
-      await loadData(activeSemester?.id);
+      const nextPayload = {
+        kind: "csv" as const,
+        text,
+        label: `CSV 文件（${file.name}）`,
+      };
+      if (courses.length > 0) {
+        setPendingOverwrite(nextPayload);
+        return;
+      }
+      await executeDirectImport(nextPayload, false);
     } catch (err) {
       const info = errorMessage(err);
       setErrorMsg(info.message);
@@ -592,17 +691,128 @@ function TimetablePageInner() {
     setErrorHint(null);
     try {
       const text = await file.text();
-      const res = await importTimetableIcs(text);
-      void syncRemindersAndWidget().catch(() => {});
-      setQuickImportOpen(false);
-      setNotice(`成功从 .ics 日历导入 ${res.importedCount} 节课程。`);
-      await loadData(activeSemester?.id);
+      const nextPayload = {
+        kind: "ics" as const,
+        text,
+        label: `.ics 日历文件（${file.name}）`,
+      };
+      if (courses.length > 0) {
+        setPendingOverwrite(nextPayload);
+        return;
+      }
+      await executeDirectImport(nextPayload, false);
     } catch (err) {
       const info = errorMessage(err);
       setErrorMsg(info.message);
       setErrorHint(info.hint ?? null);
     } finally {
       e.target.value = "";
+    }
+  };
+
+  const totalWeeks = Math.max(1, activeSemester?.totalWeeks ?? 20);
+  const stepWeek = useCallback(
+    (delta: number) => {
+      setSelectedWeek((prev) => {
+        const next = Math.max(1, Math.min(totalWeeks, prev + delta));
+        if (next === prev) return prev;
+        hapticTap();
+        setSwipeToast(`第 ${next} 周`);
+        if (swipeToastTimerRef.current !== null) {
+          window.clearTimeout(swipeToastTimerRef.current);
+        }
+        swipeToastTimerRef.current = window.setTimeout(() => {
+          setSwipeToast(null);
+        }, 900);
+        return next;
+      });
+    },
+    [totalWeeks],
+  );
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        weekDropdownOpen ||
+        semesterDrawerOpen ||
+        bellModalOpen ||
+        courseModalMode !== null ||
+        activeCluster !== null ||
+        quickImportOpen ||
+        imagePreview !== null ||
+        pendingOverwrite !== null
+      ) {
+        return;
+      }
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        stepWeek(-1);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        stepWeek(1);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      if (swipeToastTimerRef.current !== null) {
+        window.clearTimeout(swipeToastTimerRef.current);
+      }
+    };
+  }, [
+    activeCluster,
+    bellModalOpen,
+    courseModalMode,
+    imagePreview,
+    pendingOverwrite,
+    quickImportOpen,
+    semesterDrawerOpen,
+    stepWeek,
+    weekDropdownOpen,
+  ]);
+
+  const handleGridTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length !== 1) {
+      touchGestureRef.current = null;
+      setSwipeOffset(0);
+      return;
+    }
+    touchGestureRef.current = {
+      startX: e.touches[0].clientX,
+      startY: e.touches[0].clientY,
+      axis: null,
+      lastDx: 0,
+    };
+  };
+
+  const handleGridTouchMove = (e: React.TouchEvent) => {
+    const g = touchGestureRef.current;
+    if (!g || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - g.startX;
+    const dy = e.touches[0].clientY - g.startY;
+    if (g.axis === null) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      g.axis = Math.abs(dx) > Math.abs(dy) * 1.2 ? "x" : "y";
+    }
+    if (g.axis !== "x") return;
+    g.lastDx = dx;
+    const atBoundary =
+      (dx > 0 && selectedWeek <= 1) || (dx < 0 && selectedWeek >= totalWeeks);
+    const damped = atBoundary ? dx * 0.2 : dx * 0.45;
+    setSwipeOffset(Math.max(-56, Math.min(56, damped)));
+  };
+
+  const handleGridTouchEnd = () => {
+    const g = touchGestureRef.current;
+    touchGestureRef.current = null;
+    setSwipeOffset(0);
+    if (!g || g.axis !== "x") return;
+    if (g.lastDx <= -52) {
+      stepWeek(1);
+    } else if (g.lastDx >= 52) {
+      stepWeek(-1);
     }
   };
 
@@ -632,8 +842,18 @@ function TimetablePageInner() {
       <div className="flex min-h-[100dvh] w-full flex-col bg-canvas">
         {/* 液态玻璃吸顶课表顶栏 */}
         <header className="liquid-glass sticky top-0 z-20 flex items-center justify-between border-b border-stroke/50 px-3 py-2 dark:border-white/10 sm:px-5">
-          {/* Left: Minimalist Week Selector & Semester Subtitle (Unified actions under top-right +) */}
-          <div ref={weekDropdownRef} className="relative flex min-w-0 items-center">
+          {/* Left: Minimalist Week Selector & Quick Prev/Next Arrows */}
+          <div ref={weekDropdownRef} className="relative flex min-w-0 items-center gap-0.5">
+            <button
+              type="button"
+              disabled={selectedWeek <= 1}
+              onClick={() => stepWeek(-1)}
+              aria-label="上一周"
+              data-testid="timetable-prev-week-btn"
+              className="pressable flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-fg-muted transition hover:bg-slate-100 hover:text-fg disabled:opacity-30 dark:hover:bg-white/10"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
 
             <div className="min-w-0">
               <button
@@ -643,7 +863,7 @@ function TimetablePageInner() {
                 aria-label="选择或查看周次"
                 data-testid="timetable-week-trigger"
               >
-                <span className="truncate text-[16px] font-bold tracking-tight text-fg">
+                <span className="truncate text-[15.5px] font-bold tracking-tight text-fg">
                   {headerWeekLabel}
                 </span>
                 <ChevronDown className="h-4 w-4 shrink-0 text-fg-muted" />
@@ -662,6 +882,17 @@ function TimetablePageInner() {
                 <span className="shrink-0 text-[10px] text-primary/80">切换</span>
               </button>
             </div>
+
+            <button
+              type="button"
+              disabled={selectedWeek >= totalWeeks}
+              onClick={() => stepWeek(1)}
+              aria-label="下一周"
+              data-testid="timetable-next-week-btn"
+              className="pressable flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-fg-muted transition hover:bg-slate-100 hover:text-fg disabled:opacity-30 dark:hover:bg-white/10"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
 
             {weekDropdownOpen ? (
               <div className="liquid-glass-popover absolute top-full left-0 z-40 mt-2 w-72 max-w-[calc(100vw-2rem)] rounded-[20px] p-3 animate-in fade-in zoom-in-95 duration-150">
@@ -803,8 +1034,30 @@ function TimetablePageInner() {
           </div>
         ) : null}
 
-        {/* 7-Column Schedule Grid starts IMMEDIATELY below header (No giant top block!) */}
-        <section className="w-full overflow-hidden bg-surface/80 dark:bg-canvas">
+        {/* 7-Column Schedule Grid starts IMMEDIATELY below header (Supports horizontal swipe to switch week) */}
+        <section
+          data-testid="timetable-grid-section"
+          onTouchStart={handleGridTouchStart}
+          onTouchMove={handleGridTouchMove}
+          onTouchEnd={handleGridTouchEnd}
+          onTouchCancel={handleGridTouchEnd}
+          className="relative w-full overflow-hidden bg-surface/80 touch-pan-y dark:bg-canvas"
+        >
+          {swipeToast ? (
+            <div
+              data-testid="timetable-swipe-toast"
+              className="pointer-events-none fixed top-16 left-1/2 z-40 -translate-x-1/2 rounded-full bg-slate-900/85 px-4 py-1.5 text-[12.5px] font-semibold text-white shadow-lg backdrop-blur-md animate-in fade-in zoom-in-95 duration-150 dark:bg-white/90 dark:text-slate-900"
+            >
+              {swipeToast}
+            </div>
+          ) : null}
+
+          <div
+            style={{
+              transform: swipeOffset !== 0 ? `translateX(${swipeOffset}px)` : undefined,
+              transition: swipeOffset === 0 ? "transform 180ms cubic-bezier(0.22, 1, 0.36, 1)" : "none",
+            }}
+          >
           <div
             data-testid="timetable-date-header"
             className="grid grid-cols-[34px_repeat(7,minmax(0,1fr))] border-b border-stroke/55 bg-surface/90 py-1.5 text-center dark:border-white/10 dark:bg-surface/65"
@@ -948,18 +1201,26 @@ function TimetablePageInner() {
                             <div className="mx-auto w-[3.2em] max-w-full overflow-hidden text-left font-sans text-[9.5px] leading-[1.18] tracking-normal font-semibold break-words sm:w-full sm:px-0.5 sm:text-center">
                               <span
                                 data-testid="timetable-course-label"
-                                className={heightPx >= 95 ? "line-clamp-3 block" : "line-clamp-2 block"}
+                                className={
+                                  spanRows >= 3
+                                    ? "line-clamp-4 block"
+                                    : heightPx >= 95
+                                      ? "line-clamp-3 block"
+                                      : "line-clamp-2 block"
+                                }
                               >
                                 {primary.name}
                               </span>
                             </div>
                           </div>
 
-                          {/* 下部：独立教室与教师信息区域（居中展示） */}
-                          {primary.location || primary.teacher ? (
+                          {/* 下部：独立教室与教师信息区域（单节紧凑展示，多节完整展示） */}
+                          {(primary.location || primary.teacher) && (spanRows >= 2 || heightPx >= 52) ? (
                             <div
                               data-testid="timetable-course-meta"
-                              className="w-full shrink-0 rounded-[6px] bg-white/55 px-[3px] py-[2.5px] text-center font-sans text-[8.5px] leading-[1.2] backdrop-blur-[2px] dark:bg-black/20"
+                              className={`w-full shrink-0 rounded-[5px] bg-white/55 px-[3px] text-center font-sans leading-[1.18] backdrop-blur-[2px] dark:bg-black/20 ${
+                                spanRows === 1 ? "py-[1.5px] text-[8px]" : "py-[2.5px] text-[8.5px]"
+                              }`}
                             >
                               {primary.location ? (
                                 <p
@@ -970,7 +1231,7 @@ function TimetablePageInner() {
                                   {primary.location}
                                 </p>
                               ) : null}
-                              {primary.teacher && (heightPx >= 76 || !primary.location) ? (
+                              {primary.teacher && (spanRows >= 2 || !primary.location) ? (
                                 <p
                                   data-testid="timetable-course-teacher"
                                   className="truncate text-[8px] opacity-80"
@@ -988,6 +1249,7 @@ function TimetablePageInner() {
                 </div>
               );
             })}
+          </div>
           </div>
         </section>
 
@@ -1274,14 +1536,62 @@ function TimetablePageInner() {
             preview={imagePreview}
             title={previewTitle}
             semesterId={activeSemester?.id}
+            existingCourseCount={courses.length}
             onClose={() => setImagePreview(null)}
-            onImported={(importedCount) => {
+            onImported={(importedCount, _skipped, replaced) => {
               setImagePreview(null);
-              setImportModalState({ open: true, imported: importedCount, replaced: 0 });
+              setImportModalState({
+                open: true,
+                imported: importedCount,
+                replaced: replaced ? courses.length : 0,
+              });
               void loadData(activeSemester?.id);
             }}
           />
         ) : null}
+
+        {/* 已有课程时，CSV / .ics / 分享口令导入前询问覆盖或追加 */}
+        <Dialog
+          open={pendingOverwrite !== null}
+          onClose={() => {
+            if (!overwriteBusy) setPendingOverwrite(null);
+          }}
+          title="已有课程，是否覆盖原课表？"
+          description={
+            pendingOverwrite
+              ? `当前学期已有 ${courses.length} 门排课。即将导入 ${pendingOverwrite.label}，请选择覆盖原有课表或追加合并。`
+              : undefined
+          }
+          testId="timetable-direct-overwrite-dialog"
+          preventBackdropClose={overwriteBusy}
+        >
+          <div className="flex flex-col gap-2.5 pt-1">
+            <button
+              type="button"
+              disabled={overwriteBusy}
+              onClick={() => pendingOverwrite && void executeDirectImport(pendingOverwrite, true)}
+              className="pressable inline-flex min-h-[44px] w-full items-center justify-center rounded-2xl bg-rose-600 px-4 text-[13.5px] font-semibold text-white transition hover:bg-rose-700 disabled:opacity-50"
+            >
+              {overwriteBusy ? "正在导入…" : "覆盖原有课表（清空旧排课后导入）"}
+            </button>
+            <button
+              type="button"
+              disabled={overwriteBusy}
+              onClick={() => pendingOverwrite && void executeDirectImport(pendingOverwrite, false)}
+              className="liquid-glass-primary pressable inline-flex min-h-[44px] w-full items-center justify-center rounded-2xl px-4 text-[13.5px] font-semibold disabled:opacity-50"
+            >
+              追加合并（保留原有课程）
+            </button>
+            <button
+              type="button"
+              disabled={overwriteBusy}
+              onClick={() => setPendingOverwrite(null)}
+              className="btn-ghost w-full"
+            >
+              取消
+            </button>
+          </div>
+        </Dialog>
       </div>
     </AppShell>
   );

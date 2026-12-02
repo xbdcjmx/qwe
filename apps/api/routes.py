@@ -8972,6 +8972,7 @@ async def import_timetable_batch(
 async def import_timetable_csv(
     file: Annotated[UploadFile, File(...)],
     replace_existing: Annotated[bool, Form()] = False,
+    semester_id: Annotated[str | None, Form()] = None,
     db: AsyncSession = Depends(get_session),
 ) -> TimetableImportResultOut:
     """Import WakeUp课程表 / generic CSV timetable locally without any API key."""
@@ -8988,7 +8989,7 @@ async def import_timetable_csv(
     slots, warnings = parse_wakeup_csv(text_body)
     if not slots:
         raise ValidationError("未能从 CSV 中解析出任何有效排课，请检查模板列格式。")
-    target_sem_id = await _resolve_import_semester_id(db)
+    target_sem_id = await _resolve_import_semester_id(db, semester_id)
     created, skipped, courses_created = await upsert_timetable_slots(
         db, slots, replace_existing=replace_existing, default_semester_id=target_sem_id
     )
@@ -9006,6 +9007,7 @@ async def import_timetable_csv(
 async def import_timetable_ics(
     file: Annotated[UploadFile, File(...)],
     replace_existing: Annotated[bool, Form()] = False,
+    semester_id: Annotated[str | None, Form()] = None,
     db: AsyncSession = Depends(get_session),
 ) -> TimetableImportResultOut:
     """接口 POST /import/ics：导入课表ICS日历（Import standard iCalendar (.ics) timetable locally without any API key.）。"""
@@ -9024,7 +9026,7 @@ async def import_timetable_ics(
     )
     if not slots:
         raise ValidationError("未能从 ICS 文件中解析出任何课程日程。")
-    target_sem_id = await _resolve_import_semester_id(db)
+    target_sem_id = await _resolve_import_semester_id(db, semester_id)
     created, skipped, courses_created = await upsert_timetable_slots(
         db, slots, replace_existing=replace_existing, default_semester_id=target_sem_id
     )
@@ -9076,12 +9078,16 @@ async def _preview_timetable_slots(
     slots: list[TimetableSlotCreate],
     *,
     semester_id: str | None = None,
+    ignore_existing: bool = False,
 ) -> list[TimetablePreviewRow]:
     """内部辅助：处理预览数据课表课表节次列表。"""
-    stmt = select(TimetableSlot)
-    if semester_id:
-        stmt = stmt.where(TimetableSlot.semester_id == semester_id)
-    existing = list((await db.scalars(stmt)).all())
+    if ignore_existing:
+        existing: list[TimetableSlot] = []
+    else:
+        stmt = select(TimetableSlot)
+        if semester_id:
+            stmt = stmt.where(TimetableSlot.semester_id == semester_id)
+        existing = list((await db.scalars(stmt)).all())
     seen = {timetable_slot_key(slot) for slot in existing}
     rows = []
     for slot in slots:
@@ -9168,13 +9174,21 @@ async def confirm_timetable_image(
     target_sem_id = await _resolve_import_semester_id(db, payload.semester_id)
     connection = await db.connection()
     await connection.exec_driver_sql("BEGIN IMMEDIATE")
-    rows = await _preview_timetable_slots(db, payload.slots, semester_id=target_sem_id)
+    rows = await _preview_timetable_slots(
+        db,
+        payload.slots,
+        semester_id=target_sem_id,
+        ignore_existing=payload.replace_existing,
+    )
     if any(row.problems for row in rows):
         raise ValidationError("课表中有无效的节次或周次，请返回核对。")
     if not payload.allow_conflicts and any(row.conflicts for row in rows):
         raise JobConflictError("所选课程存在时间冲突，请调整选择或确认保留冲突课程。")
     created, skipped, courses_created = await upsert_timetable_slots(
-        db, payload.slots, default_semester_id=target_sem_id
+        db,
+        payload.slots,
+        replace_existing=payload.replace_existing,
+        default_semester_id=target_sem_id,
     )
     _invalidate_courses_cache()
     return TimetableImportResultOut(

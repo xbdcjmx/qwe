@@ -15,12 +15,14 @@ import {
   HelpCircle,
   Layers,
   Loader2,
+  PenTool,
   Trash2,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
 import { AddToTopicModal } from "@/components/add-to-topic-modal";
+import { FreeformNotesSection } from "@/components/freeform-notes-section";
 import { InlineErrorBanner } from "@/components/inline-alert";
 import { InteropExportDialog } from "@/components/interop-export-dialog";
 import { KatexMarkdown } from "@/components/katex-markdown";
@@ -71,6 +73,7 @@ export default function NotesPage() {
   const [deleteNoteTarget, setDeleteNoteTarget] = useState<RecentNote | null>(null);
   const [topicTargetSession, setTopicTargetSession] = useState<SessionSummary | null>(null);
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
+  const [freeformCreateSignal, setFreeformCreateSignal] = useState(0);
 
   // 支持首页搜索跳转 /notes?q=...（避免 useSearchParams 的静态预渲染约束）
   useEffect(() => {
@@ -239,6 +242,15 @@ export default function NotesPage() {
         <div className="flex flex-wrap items-center justify-end gap-2">
           <button
             type="button"
+            data-testid="notes-header-freeform-btn"
+            onClick={() => setFreeformCreateSignal((n) => n + 1)}
+            className="liquid-glass-primary inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-medium"
+          >
+            <PenTool className="h-3.5 w-3.5" />
+            新建手写画板
+          </button>
+          <button
+            type="button"
             data-testid="notes-export-obsidian"
             onClick={() => setExportDialogOpen(true)}
             className="liquid-glass-action !min-h-[36px] !rounded-full !text-[12.5px]"
@@ -330,6 +342,12 @@ export default function NotesPage() {
 
       {/* 主工作区 */}
       <div className="min-w-0 space-y-6">
+        <FreeformNotesSection
+          selectedCourseId={courseId}
+          selectedCourseName={selectedCourseObj?.name ?? null}
+          createSignal={freeformCreateSignal}
+        />
+
         <NotesSearch courseId={courseId} initialQuery={initialQuery} />
 
         <div className="grid min-w-0 gap-6 lg:grid-cols-[1.1fr_0.9fr]">

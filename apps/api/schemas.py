@@ -1671,6 +1671,7 @@ class TimetableImageConfirm(ApiModel):
     slots: list[TimetableSlotCreate] = Field(min_length=1, max_length=300)
     allow_conflicts: bool = False
     semester_id: str | None = None
+    replace_existing: bool = False
 
 
 class TimetableImportResultOut(ApiModel):

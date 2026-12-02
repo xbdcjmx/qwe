@@ -3340,43 +3340,101 @@ def pick_course_color(course_name: str) -> str:
 
 
 def parse_week_spec(spec: str) -> tuple[int, int, str, list[int]]:
-    """Parse Chinese/WakeUp week strings like '1-16', '1-16单', '2-14双', '1-8,10-16'."""
-    raw = re.sub(r"[周第\s]", "", str(spec or "").strip())
+    """Parse Chinese/WakeUp week strings like '1-16', '1-16单', '2-14双', '1-8,10-16', '1-5(单),8-12(双)'."""
+    raw = str(spec or "").strip()
     if not raw:
         return 1, 16, "all", []
-    week_type = "all"
-    if "单" in raw:
-        week_type = "odd"
-        raw = raw.replace("单", "")
-    elif "双" in raw:
-        week_type = "even"
-        raw = raw.replace("双", "")
+    if "全周" in raw:
+        return 1, 16, "all", []
 
-    parts = [p.strip() for p in re.split(r"[,，、;；]+", raw) if p.strip()]
-    if len(parts) == 1 and "-" in parts[0]:
-        a_s, b_s = parts[0].split("-", 1)
-        if a_s.isdigit() and b_s.isdigit():
-            a, b = max(1, int(a_s)), min(30, int(b_s))
-            return min(a, b), max(a, b), week_type, []
+    cleaned = (
+        raw.replace("（", "(")
+        .replace("）", ")")
+        .replace("【", "[")
+        .replace("】", "]")
+        .replace("{", "")
+        .replace("}", "")
+        .replace("～", "-")
+        .replace("~", "-")
+        .replace("–", "-")
+        .replace("—", "-")
+        .replace("至", "-")
+        .replace("到", "-")
+        .replace("|", ",")
+        .replace("｜", ",")
+    )
+    cleaned = re.sub(r"[第周\s]+", "", cleaned)
+    cleaned = cleaned.strip("()[]")
+    if not cleaned:
+        return 1, 16, "all", []
+
+    # Check global trailing parity like "1-5,7-11(单)" or "1-16单"
+    global_parity = "all"
+    m_global = re.search(r"\(?(单|双)\)?$", cleaned)
+    if m_global and not re.search(r"\((?:单|双)\)", cleaned[: m_global.start()]):
+        global_parity = "odd" if m_global.group(1) == "单" else "even"
+        cleaned = cleaned[: m_global.start()].strip(",，、;；()")
+
+    parts = [p.strip("()[] ") for p in re.split(r"[,，、;；]+", cleaned) if p.strip("()[] ")]
+    if not parts:
+        return 1, 16, "all", []
+
+    # Fast path for simple single range like "1-16" / "1-15(单)" / "2-16(双)"
+    if len(parts) == 1:
+        seg = parts[0]
+        seg_parity = global_parity
+        if "单" in seg:
+            seg_parity = "odd"
+            seg = re.sub(r"\(?单\)?", "", seg)
+        elif "双" in seg:
+            seg_parity = "even"
+            seg = re.sub(r"\(?双\)?", "", seg)
+        seg = seg.strip("()[] ")
+        if "-" in seg:
+            a_s, b_s = seg.split("-", 1)
+            if a_s.isdigit() and b_s.isdigit():
+                a, b = max(1, int(a_s)), min(30, int(b_s))
+                lo, hi = min(a, b), max(a, b)
+                return lo, hi, seg_parity, []
+        elif seg.isdigit():
+            w = max(1, min(30, int(seg)))
+            return w, w, "all", []
 
     weeks: set[int] = set()
     for part in parts:
-        if "-" in part:
-            a_s, b_s = part.split("-", 1)
+        seg_parity = global_parity
+        seg = part
+        if "单" in seg:
+            seg_parity = "odd"
+            seg = re.sub(r"\(?单\)?", "", seg)
+        elif "双" in seg:
+            seg_parity = "even"
+            seg = re.sub(r"\(?双\)?", "", seg)
+        seg = seg.strip("()[] ")
+        if not seg:
+            continue
+        if "-" in seg:
+            a_s, b_s = seg.split("-", 1)
             if a_s.isdigit() and b_s.isdigit():
                 a, b = max(1, int(a_s)), min(30, int(b_s))
                 for w in range(min(a, b), max(a, b) + 1):
-                    if week_type == "odd" and w % 2 == 0:
+                    if seg_parity == "odd" and w % 2 == 0:
                         continue
-                    if week_type == "even" and w % 2 == 1:
+                    if seg_parity == "even" and w % 2 == 1:
                         continue
                     weeks.add(w)
-        elif part.isdigit():
-            w = max(1, min(30, int(part)))
+        elif seg.isdigit():
+            w = max(1, min(30, int(seg)))
+            if seg_parity == "odd" and w % 2 == 0:
+                continue
+            if seg_parity == "even" and w % 2 == 1:
+                continue
             weeks.add(w)
     if not weeks:
         return 1, 16, "all", []
     ordered = sorted(weeks)
+    if len(ordered) == 1:
+        return ordered[0], ordered[0], "all", []
     return ordered[0], ordered[-1], "custom", ordered
 
 
@@ -3809,8 +3867,511 @@ async def parse_timetable_image(
 
 
 _PORTAL_DAY = re.compile(r"(?:周|星期|礼拜)([一二三四五六日天])|\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:day|sday|nesday|rsday|urday)?\b", re.I)
-_PORTAL_PERIODS = re.compile(r"(?:第\s*)?(\d{1,2})\s*(?:(?:[-–~至、,，]\s*)(\d{1,2}))?\s*节")
-_PORTAL_WEEKS = re.compile(r"(?:第\s*)?(\d{1,2}(?:\s*[-–~至、,，]\s*\d{1,2})*)\s*周")
+_PORTAL_PERIODS = re.compile(
+    r"(?:第\s*)?0?(\d{1,2})\s*(?:(?:[-–—~至、,，]\s*)0?(\d{1,2}))?(?:\s*[-–—~至、,，]\s*0?(\d{1,2}))*\s*节"
+)
+_PORTAL_WEEKS = re.compile(
+    r"(?:第\s*)?(\d{1,2}(?:\s*[-–—~至到、,，]\s*\d{1,2})*(?:\s*[（(]?\s*(?:单|双)\s*周?\s*[）)]?)?(?:\s*[,，、;；]\s*\d{1,2}(?:\s*[-–—~至到]\s*\d{1,2})*(?:\s*[（(]?\s*(?:单|双)\s*周?\s*[）)]?)?)*)\s*周(?:\s*[（(]?\s*(?:单|双)\s*周?\s*[）)]?)?"
+)
+
+_CN_SECTION_NUMS: dict[str, int] = {
+    "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6,
+    "七": 7, "八": 8, "九": 9, "十": 10, "十一": 11, "十二": 12,
+    "十三": 13, "十四": 14, "十五": 15, "十六": 16,
+}
+
+_CN_BIG_SECTION_RE = re.compile(r"第?\s*([1-6一二三四五六])\s*大\s*节")
+_CN_SECTION_PAIR_RE = re.compile(
+    r"第?\s*(十一|十二|十三|十四|十五|十六|[一二三四五六七八九十])\s*[、,，\-–—~至]?\s*(十一|十二|十三|十四|十五|十六|[一二三四五六七八九十])?\s*节"
+)
+_CLOCK_RANGE_RE = re.compile(r"\d{1,2}:\d{2}(?:\s*[-–—~至]\s*\d{1,2}:\d{2})?")
+_WEEK_BRACKET_RE = re.compile(
+    r"[（(\[【{]?\s*(?:周次\s*[：:]\s*)?(?:(?:第\s*)?\d{1,2}(?:\s*[-–—~至到、,，]\s*\d{1,2})*(?:\s*[（(]?\s*(?:单|双)\s*周?\s*[）)]?)?(?:\s*[,，、;；]\s*\d{1,2}(?:\s*[-–—~至到]\s*\d{1,2})*(?:\s*[（(]?\s*(?:单|双)\s*周?\s*[）)]?)?)*\s*周(?:\s*[（(]?\s*(?:单|双)\s*周?\s*[）)]?)?|全周(?:\s*[（(]?\s*(?:单|双)\s*周?\s*[）)]?)?|周次\s*[：:]\s*\d{1,2}(?:\s*[-–—~至到、,，]\s*\d{1,2})*(?:\s*[（(]?\s*(?:单|双)\s*周?\s*[）)]?)?)\s*[）)\]】}]?"
+)
+_PERIOD_BRACKET_RE = re.compile(
+    r"[（(\[【{]?\s*(?:节次\s*[：:]\s*)?(?:第\s*)?0?(\d{1,2})(?:\s*[-–—~至、,，]\s*0?(\d{1,2}))+\s*节\s*[）)\]】}]?|"
+    r"[（(\[【{]?\s*(?:节次\s*[：:]\s*)?(?:第\s*)?0?(\d{1,2})\s*节\s*[）)\]】}]?"
+)
+_LOCATION_KEYWORD_RE = re.compile(
+    r"(?:教学楼|教[一二三四五六七八九十\d]|一教|二教|三教|四教|五教|六教|七教|八教|九教|十教|"
+    r"逸夫|综合楼|实验楼|实训|理科楼|文科楼|工科楼|主楼|东楼|西楼|南楼|北楼|中楼|新楼|老楼|"
+    r"明德|博学|求是|致远|厚德|知行|行知|弘毅|崇德|笃行|格物|思源|启智|立德|励志|"
+    r"图书|信息楼|信科|机电|经管|外语楼|艺术楼|体育馆|操场|田径|游泳|报告厅|礼堂|阶梯|阶教|合堂|"
+    r"机房|语音室|多媒体|实验室|画室|琴房|车间|实训室|中心|大厦|学院楼|号楼|校区|"
+    r"\d+\s*[栋幢座楼层室厅馆场区])"
+)
+_LOCATION_CODE_RE = re.compile(
+    r"(?:^[A-Za-z]{1,4}\s*[-—–]?\s*\d{2,4}[A-Za-z]?$|"
+    r"^[\u4e00-\u9fff]{1,10}\s*[-—–]?\s*[A-Za-z]?\d{2,4}[A-Za-z]?[室号楼层]?$|"
+    r"^\d{1,2}\s*[-—–]\s*\d{2,4}[A-Za-z]?$|"
+    r"[A-Za-z]{1,3}[-—–]?\d{3,4}[A-Za-z]?$|"
+    r"(?:[东南西北中前后新旧]\s*)?\d{3,4}[A-Za-z]?[室号]?$)"
+)
+_LOCATION_EMBEDDED_START_RE = re.compile(
+    r"((?:教[一二三四五六七八九十\d]|[一二三四五六七八九十]教|教学楼|逸夫楼?|综合楼?|实验楼?|实训楼?|理科楼?|文科楼?|工科楼?|"
+    r"主楼|东楼|西楼|南楼|北楼|中楼|新楼|明德楼?|博学楼?|求是楼?|致远楼?|厚德楼?|知行楼?|信息楼?|信科楼?|外语楼?|经管楼?|"
+    r"体育馆|操场|报告厅|阶梯|阶教|机房|实验室|语音室|多媒体|[A-Za-z]{1,3}[-—–]?\d{2,4})[^\s,，;；|｜/]*)"
+)
+_TEACHER_TITLE_RE = re.compile(
+    r"(?:教授|副教授|讲师|助教|研究员|副研究员|高级实验师|实验师|工程师|老师|博士|导师|Dr\.|Prof\.)"
+)
+_COURSE_NOISE_RE = re.compile(
+    r"[（(\[【]?(?:必修|选修|任选|限选|公选|通识|考查|考试|专业课|公共课|实践课|实验课|理论课|"
+    r"学分\s*[：:]?\s*\d+(?:\.\d+)?|总?学时\s*[：:]?\s*\d+|"
+    r"教学班\s*[：:]?\s*[^\s,，;；|｜/]+|课[程]?号\s*[：:]?\s*[A-Za-z0-9_-]+|"
+    r"课序号\s*[：:]?\s*[A-Za-z0-9_-]+|班级\s*[：:]?\s*[^\s,，;；|｜/]+)[）)\]】]?"
+)
+_COURSE_TITLE_HINT_RE = re.compile(
+    r"(?:数学|英语|物理|化学|生物|政治|历史|地理|体育|编程|程序|算法|结构|原理|系统|网络|数据库|"
+    r"设计|工程|分析|代数|几何|概率|统计|力学|电路|电子|信号|控制|机器|智能|学习|计算|软件|"
+    r"管理|经济|会计|金融|法律|法学|医学|护理|心理|教育|文学|写作|翻译|口语|听力|阅读|哲学|"
+    r"概论|导论|基础|实训|实习|实验|课程|讨论|专题|前沿|思想|道德|法治|近代史|马克思|毛概|习概|形策)"
+)
+
+
+def _parse_row_period_range(strip_labels: list[str], next_period: int) -> tuple[int, int]:
+    """内部辅助：从课表左侧行头准确识别起止节次（兼容 1-2节、第一二节、第1大节、单节数字等）。"""
+    cleaned_labels = [_CLOCK_RANGE_RE.sub(" ", str(lbl or "")).strip() for lbl in strip_labels]
+    joined = " ".join(lbl for lbl in cleaned_labels if lbl)
+
+    # 1. Explicit "1-2节" / "第1、2、3节" / "第1节"
+    for label in cleaned_labels:
+        m_p = _PORTAL_PERIODS.search(label)
+        if m_p:
+            nums = [int(n) for n in re.findall(r"\d{1,2}", m_p.group(0)) if 1 <= int(n) <= 16]
+            if nums:
+                return min(nums), max(nums)
+
+    # 2. Big section "第1大节" -> (1, 2), "第2大节" -> (3, 4)...
+    m_big = _CN_BIG_SECTION_RE.search(joined)
+    if m_big:
+        tok = m_big.group(1)
+        idx = int(tok) if tok.isdigit() else _CN_SECTION_NUMS.get(tok, 1)
+        sp = max(1, (idx - 1) * 2 + 1)
+        ep = min(16, sp + 1)
+        return sp, ep
+
+    # 3. Chinese numeral sections "第一、二节", "一二节", "第一节"
+    m_cn = _CN_SECTION_PAIR_RE.search(joined)
+    if m_cn:
+        n1 = _CN_SECTION_NUMS.get(m_cn.group(1))
+        n2 = _CN_SECTION_NUMS.get(m_cn.group(2)) if m_cn.group(2) else n1
+        if n1 is not None and n2 is not None and 1 <= n1 <= n2 <= 16:
+            return n1, n2
+
+    # 4. Numeric range without "节" like "1-2", "3~4", "01-02", "1,2"
+    for label in cleaned_labels:
+        m_rng = re.fullmatch(r"0?(\d{1,2})\s*[-–—~至、,，]\s*0?(\d{1,2})", label)
+        if m_rng:
+            a, b = int(m_rng.group(1)), int(m_rng.group(2))
+            if 1 <= a <= b <= 16:
+                return a, b
+
+    # 5. Plain single section digit or single Chinese numeral
+    for label in cleaned_labels:
+        if re.fullmatch(r"0?\d{1,2}", label):
+            val = int(label)
+            if 1 <= val <= 16:
+                return val, val
+        if label in _CN_SECTION_NUMS:
+            val = _CN_SECTION_NUMS[label]
+            return val, val
+
+    return next_period, next_period
+
+
+def _looks_like_location(token: str) -> bool:
+    """内部辅助：判断文本片段是否为上课教室/地点。"""
+    t = token.strip(" ()（）[]【】-—–:：,，;；@")
+    if not t or len(t) > 48:
+        return False
+    if _TEACHER_TITLE_RE.search(t) and not _LOCATION_KEYWORD_RE.search(t):
+        return False
+    if _LOCATION_KEYWORD_RE.search(t):
+        return True
+    if _LOCATION_CODE_RE.search(t):
+        return True
+    # Short alphanumeric token containing digits (e.g., "302", "B204", "一教305")
+    if re.search(r"\d{2,4}", t) and not re.search(r"周|节|学分|学时", t) and len(t) <= 24:
+        return True
+    return False
+
+
+def _clean_teacher_name(token: str) -> str:
+    """内部辅助：清洗教师姓名（去掉称谓括号与多余标记；单姓+称谓如“刘教授/王老师”予以保留）。"""
+    t = token.strip(" ()（）[]【】-—–:：,，;；*@◇◆")
+    t = re.sub(r"^(?:任课教师|授课教师|主讲教师|教师|老师|teacher)\s*[：:]?\s*", "", t, flags=re.I)
+    t = re.sub(r"[（(\[]\s*(?:教授|副教授|讲师|助教|研究员|副研究员|实验师|博士|老师|主讲|合上)[^）)\]]*[）)\]]", "", t)
+    m_title = re.search(r"\s*(?:教授|副教授|讲师|助教|研究员|副研究员|高级实验师|实验师|博士|老师)$", t)
+    if m_title:
+        stem = t[: m_title.start()].strip()
+        if len(stem) >= 2:
+            t = stem
+    return t.strip(" ,，;；/·-")
+
+
+def _looks_like_teacher(token: str) -> bool:
+    """内部辅助：判断文本片段是否为教师姓名。"""
+    raw = token.strip(" ()（）[]【】-—–:：,，;；*@◇◆")
+    if not raw or len(raw) > 32:
+        return False
+    if re.search(r"\d", raw):
+        return False
+    if _LOCATION_KEYWORD_RE.search(raw):
+        return False
+    if _TEACHER_TITLE_RE.search(raw):
+        cleaned = _clean_teacher_name(raw)
+        return 1 <= len(cleaned) <= 20
+    # 1 to 3 Chinese names separated by comma/顿号/space, each 2-4 CJK chars (or minority name with ·)
+    parts = [p.strip() for p in re.split(r"[,，、/\s]+", raw) if p.strip()]
+    if 1 <= len(parts) <= 3 and all(
+        re.fullmatch(r"[\u4e00-\u9fff]{2,4}(?:·[\u4e00-\u9fff]{2,6})?", p)
+        and not _COURSE_TITLE_HINT_RE.search(p)
+        and p not in {"空闲", "无课", "自习", "实验", "上机", "体育", "班会", "选修", "必修", "考查", "考试", "待定", "未排"}
+        for p in parts
+    ):
+        return True
+    # English instructor name (2-3 capitalized words)
+    if re.fullmatch(r"[A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2}", raw):
+        return True
+    return False
+
+
+def _split_glued_teacher_location(token: str) -> tuple[str | None, str | None]:
+    """内部辅助：拆分黏连在一起的“教师+教室”（如 '赵敏教二105' 或 '王强综合楼B204'）。"""
+    t = token.strip()
+    if not t or len(t) < 4:
+        return None, None
+    m_loc = _LOCATION_EMBEDDED_START_RE.search(t)
+    if m_loc and m_loc.start() >= 2:
+        prefix = t[: m_loc.start()].strip(" ()（）[]【】-—–,，/◇◆")
+        loc_part = t[m_loc.start() :].strip(" ()（）[]【】-—–,，/◇◆")
+        if prefix and loc_part and _looks_like_teacher(prefix):
+            return _clean_teacher_name(prefix), loc_part
+    return None, None
+
+
+def _has_week_or_period_signal(line: str) -> bool:
+    """内部辅助：判断单行是否包含周次或节次标记。"""
+    return bool(_WEEK_BRACKET_RE.search(line) or _PERIOD_BRACKET_RE.search(line))
+
+
+def _split_cell_into_course_blocks(text: str) -> list[str]:
+    """内部辅助：将单个单元格内的多门课程（含无空行堆叠的多门课）准确切分为独立课程块。"""
+    normalized = (text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not normalized:
+        return []
+    coarse_blocks = [
+        b.strip()
+        for b in re.split(r"\n\s*\n+|\n\s*[-—=*]{3,}\s*\n+", normalized)
+        if b.strip()
+    ]
+    final_blocks: list[str] = []
+    for block in coarse_blocks:
+        lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
+        if len(lines) <= 2:
+            final_blocks.append(block)
+            continue
+
+        # Check if multiple courses are stacked without blank lines
+        # Heuristic: a line starts a new course if the current block already collected a week token
+        # AND (this line starts with 课程名/★/☆, OR current block already has >= 2 meta items and this line
+        # is neither a week/period line nor a pure teacher/location line, OR current block already has
+        # both teacher/location or week + this line + next line has a fresh week token).
+        chunks: list[list[str]] = []
+        cur: list[str] = []
+        cur_has_week = False
+        cur_has_teacher = False
+        cur_has_loc = False
+
+        for idx, line in enumerate(lines):
+            is_week_line = _has_week_or_period_signal(line)
+            is_explicit_course = bool(re.match(r"^(?:课程名称|课程名|课程)\s*[：:]", line))
+            is_explicit_meta = bool(
+                re.match(r"^(?:任课教师|授课教师|教师|老师|上课地点|教学地点|地点|教室|周次|节次|@)", line, re.I)
+            )
+            next_line_has_week = idx + 1 < len(lines) and _has_week_or_period_signal(lines[idx + 1])
+
+            should_split = False
+            if cur:
+                if is_explicit_course:
+                    should_split = True
+                elif cur_has_week and not is_explicit_meta:
+                    if is_week_line and (cur_has_loc or cur_has_teacher):
+                        # Single-line course entry (e.g. "线性代数 9-16周 李娜 教二305")
+                        stripped_for_name = _WEEK_BRACKET_RE.sub("", _PERIOD_BRACKET_RE.sub("", line)).strip()
+                        if len(stripped_for_name) >= 2:
+                            should_split = True
+                    elif not is_week_line:
+                        if cur_has_teacher and cur_has_loc:
+                            should_split = True
+                        elif (cur_has_teacher or cur_has_loc) and next_line_has_week:
+                            should_split = True
+                        elif not _looks_like_location(line) and not _looks_like_teacher(line) and (
+                            cur_has_teacher or cur_has_loc or next_line_has_week
+                        ):
+                            should_split = True
+
+            if should_split and cur:
+                chunks.append(cur)
+                cur = []
+                cur_has_week = False
+                cur_has_teacher = False
+                cur_has_loc = False
+
+            cur.append(line)
+            if is_week_line:
+                cur_has_week = True
+            if re.match(r"^(?:任课教师|授课教师|教师|老师)\s*[：:]", line, re.I) or (
+                len(cur) > 1 and not is_week_line and _looks_like_teacher(line)
+            ):
+                cur_has_teacher = True
+            if re.match(r"^(?:上课地点|教学地点|地点|教室|@)", line, re.I) or (
+                len(cur) > 1 and not is_week_line and _looks_like_location(line)
+            ):
+                cur_has_loc = True
+
+        if cur:
+            chunks.append(cur)
+        for ch in chunks:
+            final_blocks.append("\n".join(ch))
+    return final_blocks
+
+
+def _parse_single_course_block(
+    block: str,
+    *,
+    day_of_week: int,
+    default_start: int,
+    default_end: int,
+    cell_height: int = 1,
+) -> TimetableSlotCreate | None:
+    """内部辅助：从单个课程文本块精准拆分课程名、周次、节次、教师与教室。"""
+    raw_block = (block or "").strip()
+    if not raw_block:
+        return None
+
+    # 1. Extract explicit labeled teacher / location first
+    teacher: str | None = None
+    location: str | None = None
+    working = raw_block
+
+    m_teacher = re.search(
+        r"(?:\bteacher|任课教师|授课教师|主讲教师|教师|老师)\s*[：:]\s*([^\n◇◆|｜/]+)",
+        working,
+        re.I,
+    )
+    if m_teacher:
+        teacher = _clean_teacher_name(m_teacher.group(1))
+        working = working[: m_teacher.start()] + "\n" + working[m_teacher.end() :]
+
+    m_loc = re.search(
+        r"(?:上课地点|教学地点|上课教室|地点|教室|场地|\broom)\s*[：:]\s*([^\n◇◆|｜]+)",
+        working,
+        re.I,
+    )
+    if m_loc:
+        location = m_loc.group(1).strip(" ()（）[]【】-—–,，;；@")
+        working = working[: m_loc.start()] + "\n" + working[m_loc.end() :]
+
+    m_at = re.search(r"@\s*([^\s\n◇◆|｜/]+)", working)
+    if m_at and not location:
+        location = m_at.group(1).strip(" ()（）[]【】-—–,，;；")
+        working = working[: m_at.start()] + "\n" + working[m_at.end() :]
+
+    # 2. Extract explicit periods (e.g. "(1-2节)", "第3-4节", "1,2,3节")
+    first = default_start
+    last = max(default_end, default_start + max(1, cell_height) - 1)
+    m_period = _PERIOD_BRACKET_RE.search(working)
+    if m_period:
+        p_nums = [int(n) for n in re.findall(r"\d{1,2}", m_period.group(0)) if 1 <= int(n) <= 16]
+        if p_nums:
+            first = min(p_nums)
+            last = max(p_nums)
+        working = working[: m_period.start()] + "\n" + working[m_period.end() :]
+    if not 1 <= first <= last <= 16:
+        return None
+
+    # 3. Extract weeks (handles multi-range, single/double week, brackets, etc.)
+    week_spec = ""
+    m_week = _WEEK_BRACKET_RE.search(working)
+    if m_week:
+        week_spec = m_week.group(0)
+        working = working[: m_week.start()] + "\n" + working[m_week.end() :]
+    else:
+        m_w2 = _PORTAL_WEEKS.search(working)
+        if m_w2:
+            parity = (
+                "单"
+                if re.search(r"单\s*周|[（(]\s*单\s*[）)]", working)
+                else "双"
+                if re.search(r"双\s*周|[（(]\s*双\s*[）)]", working)
+                else ""
+            )
+            week_spec = m_w2.group(1) + parity
+            working = working[: m_w2.start()] + "\n" + working[m_w2.end() :]
+    first_week, last_week, week_type, custom_weeks = parse_week_spec(week_spec)
+    if not 1 <= first_week <= last_week <= 30:
+        first_week, last_week, week_type, custom_weeks = 1, 16, "all", []
+
+    # Strip remaining standalone week/period/clock/noise artifacts
+    working = _CLOCK_RANGE_RE.sub(" ", working)
+    working = _COURSE_NOISE_RE.sub(" ", working)
+    working = re.sub(r"[（(\[【]\s*(?:单|双)\s*周?\s*[）)\]】]", " ", working)
+    working = re.sub(r"\b(?:单周|双周)\b", " ", working)
+    working = re.sub(r"^(?:周次|节次)\s*[：:]?\s*$", "", working, flags=re.M)
+
+    # 4. Split remaining content into structured candidate segments
+    raw_lines = [ln.strip() for ln in working.splitlines() if ln.strip()]
+    segments: list[str] = []
+    for ln in raw_lines:
+        # Remove leading label on course name
+        ln = re.sub(r"^(?:课程名称|课程名|课程)\s*[：:]\s*", "", ln).strip()
+        # Split on explicit inline separators: ◇, ◆, |, ｜, /, tabs, or 2+ spaces
+        parts = [p.strip() for p in re.split(r"[◇◆|｜/\t]+|\s{2,}", ln) if p.strip()]
+        for part in parts:
+            # If a single space-separated segment packs multiple tokens (e.g. "高等数学 张伟 教三302"), split smartly
+            space_toks = [t for t in part.split(" ") if t]
+            if len(space_toks) >= 2 and any(_looks_like_location(t) or _looks_like_teacher(t) for t in space_toks[1:]):
+                # Merge leading non-meta words as course name (e.g. "College English" or "高等数学 A")
+                name_buf: list[str] = []
+                for idx_t, tok in enumerate(space_toks):
+                    if idx_t > 0 and (_looks_like_location(tok) or _looks_like_teacher(tok)):
+                        if name_buf:
+                            segments.append(" ".join(name_buf))
+                            name_buf = []
+                        segments.append(tok)
+                    else:
+                        name_buf.append(tok)
+                if name_buf:
+                    segments.append(" ".join(name_buf))
+            else:
+                segments.append(part)
+
+    cleaned_segments = [
+        s.strip(" -—–:：,，;；◇◆|｜/•*")
+        for s in segments
+        if s.strip(" -—–:：,，;；◇◆|｜/•*[]()（）【】")
+    ]
+    cleaned_segments = [
+        s
+        for s in cleaned_segments
+        if s not in {"空闲", "无", "无课", "上午", "下午", "晚上", "晚间", "单", "双", "单周", "双周"}
+        and not re.fullmatch(r"\d+(?:\.\d+)?", s)
+    ]
+    if not cleaned_segments:
+        return None
+
+    # 5. Classify segments into course_name, teacher, location
+    name_parts: list[str] = []
+    unclassified: list[str] = []
+    for idx_s, seg in enumerate(cleaned_segments):
+        if idx_s == 0:
+            # First segment is the course name (unless glued with location at end? Usually clean now)
+            name_parts.append(seg)
+            continue
+
+        # Check glued "教师+教室" e.g. "赵敏教二105"
+        glued_t, glued_l = _split_glued_teacher_location(seg)
+        if glued_t and glued_l:
+            if not teacher:
+                teacher = glued_t
+            if not location:
+                location = glued_l
+            continue
+
+        if not location and _looks_like_location(seg):
+            location = seg
+            continue
+        if not teacher and _looks_like_teacher(seg):
+            teacher = _clean_teacher_name(seg)
+            continue
+
+        # If we haven't seen teacher/location yet and this looks like a wrapped continuation of a long course title
+        if not teacher and not location and len(name_parts) == 1 and len(seg) <= 14 and not re.search(r"\d", seg):
+            # Look ahead: if later segments exist and match teacher/location, this is a wrapped course name line
+            remaining = cleaned_segments[idx_s + 1 :]
+            if remaining and any(_looks_like_location(r) or _looks_like_teacher(r) for r in remaining):
+                name_parts.append(seg)
+                continue
+
+        unclassified.append(seg)
+
+    # Positional fallback for remaining unclassified segments
+    for seg in unclassified:
+        if not location and (re.search(r"\d", seg) or len(seg) > 4):
+            location = seg
+        elif not teacher and len(seg) <= 16 and not re.search(r"\d", seg):
+            teacher = _clean_teacher_name(seg)
+        elif not location:
+            location = seg
+
+    course_name = "".join(name_parts) if all(re.search(r"[\u4e00-\u9fff]", p) for p in name_parts) else " ".join(name_parts)
+    course_name = course_name.strip(" -—–:：,，;；◇◆|｜/•*")
+    if not course_name or not re.search(r"[\u4e00-\u9fffA-Za-z]", course_name):
+        return None
+    if course_name in {"空闲", "无", "无课", "上午", "下午", "晚上", "晚间", "课程", "课程名称"}:
+        return None
+
+    return TimetableSlotCreate(
+        course_name=course_name[:200],
+        day_of_week=day_of_week,
+        start_period=first,
+        end_period=last,
+        start_week=first_week,
+        end_week=last_week,
+        week_type=week_type,  # type: ignore[arg-type]
+        custom_weeks=custom_weeks,
+        teacher=teacher[:100] if teacher else None,
+        location=location[:160] if location else None,
+    )
+
+
+def _merge_contiguous_timetable_slots(slots: list[TimetableSlotCreate]) -> list[TimetableSlotCreate]:
+    """内部辅助：合并同一天、同课程、同周次且节次紧邻的连续排课（如 1-2节 + 3-4节 -> 1-4节；1节 + 2节 + 3节 -> 1-3节）。"""
+    if len(slots) <= 1:
+        return list(slots)
+
+    def _norm(val: str | None) -> str:
+        return re.sub(r"\s+", "", (val or "").strip()).lower()
+
+    def _compat(a: str | None, b: str | None) -> bool:
+        na, nb = _norm(a), _norm(b)
+        return not na or not nb or na == nb
+
+    ordered = sorted(
+        slots,
+        key=lambda s: (s.day_of_week, _norm(s.course_name), s.start_period, s.end_period),
+    )
+    merged: list[TimetableSlotCreate] = []
+    for slot in ordered:
+        slot_weeks = timetable_slot_weeks(slot)
+        did_merge = False
+        for idx in range(len(merged) - 1, -1, -1):
+            prev = merged[idx]
+            if prev.day_of_week != slot.day_of_week:
+                continue
+            if _norm(prev.course_name) != _norm(slot.course_name):
+                continue
+            if timetable_slot_weeks(prev) != slot_weeks:
+                continue
+            if not (_compat(prev.location, slot.location) and _compat(prev.teacher, slot.teacher)):
+                continue
+            # Adjacent or overlapping: e.g. [1,2] + [3,4] -> [1,4], [1,1] + [2,2] + [3,3] -> [1,3]
+            if slot.start_period <= prev.end_period + 1 and prev.start_period <= slot.end_period + 1:
+                merged[idx] = prev.model_copy(
+                    update={
+                        "start_period": min(prev.start_period, slot.start_period),
+                        "end_period": max(prev.end_period, slot.end_period),
+                        "teacher": prev.teacher or slot.teacher,
+                        "location": prev.location or slot.location,
+                    }
+                )
+                did_merge = True
+                break
+        if not did_merge:
+            merged.append(slot)
+    return list({timetable_slot_key(s): s for s in merged}.values())
 
 
 def _portal_table_rows(table_html: str) -> list[list[tuple[int, int, str]]]:
@@ -3840,7 +4401,7 @@ def _portal_table_rows(table_html: str) -> list[list[tuple[int, int, str]]]:
 
 
 def _portal_grid_slots(raw: str) -> list[TimetableSlotCreate]:
-    """内部辅助：处理教务门户grid课表节次列表。"""
+    """内部辅助：处理教务门户/Word/PDF 网格课表并精准拆分课程名、周次、教师、教室与节次。"""
     slots: list[TimetableSlotCreate] = []
     day_numbers = dict(zip("一二三四五六日天", (1, 2, 3, 4, 5, 6, 7, 7)))
     english_days = dict(zip(("mon", "tue", "wed", "thu", "fri", "sat", "sun"), range(1, 8)))
@@ -3848,57 +4409,52 @@ def _portal_grid_slots(raw: str) -> list[TimetableSlotCreate]:
         rows = _portal_table_rows(table)
         days: dict[int, int] = {}
         next_period = 1
+        row_spans: list[tuple[int, int]] = []
+        row_cells_list: list[list[tuple[int, int, str]]] = []
         for cells in rows:
             header = {}
             for col, _, value in cells:
-                match = _PORTAL_DAY.fullmatch(value)
+                first_tok = re.sub(r"\s+", " ", value).strip()
+                match = _PORTAL_DAY.fullmatch(first_tok) or (
+                    _PORTAL_DAY.search(first_tok) if len(first_tok) <= 12 else None
+                )
                 if match:
                     header[col] = day_numbers[match[1]] if match[1] else english_days[match[2].lower()]
             if len(set(header.values())) >= 3:
                 days = header
+                next_period = 1
                 continue
             if not days:
                 continue
             if not any(col in days for col, _, _ in cells):
                 continue
             strip_labels = [value for col, _, value in cells if col < min(days)]
-            period_label = next((match for label in strip_labels if (match := _PORTAL_PERIODS.search(label))), None)
-            plain_period = next((label for label in strip_labels if re.fullmatch(r"\d{1,2}", label)), None)
-            start = int(period_label[1]) if period_label else int(plain_period) if plain_period is not None else next_period
-            end = int(period_label[2] or start) if period_label else start
+            start, end = _parse_row_period_range(strip_labels, next_period)
             next_period = end + 1
+            row_spans.append((start, end))
+            row_cells_list.append(cells)
+
+        for row_idx, cells in enumerate(row_cells_list):
+            start, end = row_spans[row_idx]
             for col, height, text in cells:
-                if col not in days or not text or text in {"-", "—", "/"}:
+                if col not in days or not text or text in {"-", "—", "/", "无", "空"}:
                     continue
-                for block in re.split(r"\n\s*\n|\n[-—]{3,}\s*\n", text):
-                    lines = [line.strip() for line in block.splitlines() if line.strip()]
-                    if not lines:
-                        continue
-                    named = re.fullmatch(r"(?:(?:课程名称|课程名|课程)\s*[：:]\s*)?(.+)", lines[0])
-                    name = named[1].strip() if named else ""
-                    only_summary = len(lines) == 1 and not re.search(r"[\u4e00-\u9fffA-Za-z]", name)
-                    if only_summary or not name or name in {"空闲", "无", "无课", "上午", "下午", "晚间"}:
-                        continue
-                    period = _PORTAL_PERIODS.search(block)
-                    first = int(period[1]) if period else start
-                    last = int(period[2] or first) if period else max(end, start + height - 1)
-                    if not 1 <= first <= last <= 16:
-                        continue
-                    weeks = _PORTAL_WEEKS.search(block)
-                    parity = "单" if re.search(r"单\s*周|[（(]\s*单\s*[）)]", block) else "双" if re.search(r"双\s*周|[（(]\s*双\s*[）)]", block) else ""
-                    week_spec = re.sub(r"[–~至]", "-", weeks[1]) + parity if weeks else ""
-                    first_week, last_week, week_type, custom_weeks = parse_week_spec(week_spec)
-                    if not 1 <= first_week <= last_week <= 30:
-                        first_week, last_week = 1, 16
-                    teacher = re.search(r"(?:\bteacher|任课教师|教师|老师)\s*[：:]\s*([^\n]+)", block, re.I)
-                    location = re.search(r"(?:上课地点|地点|教室)\s*[：:]\s*([^\n]+)", block)
-                    slots.append(TimetableSlotCreate(
-                        course_name=name[:200], day_of_week=days[col],
-                        start_period=first, end_period=last, start_week=first_week, end_week=last_week,
-                        week_type=week_type, custom_weeks=custom_weeks,
-                        teacher=teacher[1][:100] if teacher else None, location=location[1][:160] if location else None,
-                    ))
-    return list({timetable_slot_key(slot): slot for slot in slots}.values())
+                # Compute exact end period when a cell vertically spans multiple table rows
+                span_end = end
+                if height > 1:
+                    last_row_idx = min(len(row_spans) - 1, row_idx + height - 1)
+                    span_end = max(end, row_spans[last_row_idx][1], start + height - 1)
+                for block in _split_cell_into_course_blocks(text):
+                    parsed_slot = _parse_single_course_block(
+                        block,
+                        day_of_week=days[col],
+                        default_start=start,
+                        default_end=span_end,
+                        cell_height=1,
+                    )
+                    if parsed_slot is not None:
+                        slots.append(parsed_slot)
+    return _merge_contiguous_timetable_slots(slots)
 
 
 def parse_educational_system_html_or_text(
@@ -4206,14 +4762,55 @@ def _docx_table_to_html_and_matrix(table: Any) -> tuple[str, list[list[str]]]:
 
 
 def _pdf_table_to_html_and_matrix(rows: list[list[Any]]) -> tuple[str, list[list[str]]]:
-    """内部辅助：将 PyMuPDF 抽取的表格转换为标准 HTML 表格与二维文本矩阵。"""
-    matrix: list[list[str]] = []
+    """内部辅助：将 PyMuPDF 抽取的表格转换为保留合并单元格语义的 HTML 表格与二维文本矩阵。"""
+    if not rows:
+        return "", []
+    nrows = len(rows)
+    ncols = max((len(r) for r in rows), default=0)
+    if ncols == 0:
+        return "", []
+
+    # Pad ragged rows while preserving None (merged continuation in PyMuPDF) vs "" (truly empty)
+    grid: list[list[Any]] = [
+        [row[c] if c < len(row) else "" for c in range(ncols)] for row in rows
+    ]
+    matrix: list[list[str]] = [
+        [str(c or "").strip() for c in row] for row in grid
+    ]
+    covered: list[list[bool]] = [[False] * ncols for _ in range(nrows)]
     tr_chunks: list[str] = []
-    for row in rows:
-        cleaned = [str(c or "").strip() for c in row]
-        matrix.append(cleaned)
-        tds = "".join(f"<td>{_html_escape_cell(val)}</td>" for val in cleaned)
-        tr_chunks.append(f"<tr>{tds}</tr>")
+
+    for r in range(nrows):
+        td_chunks: list[str] = []
+        for c in range(ncols):
+            if covered[r][c]:
+                continue
+            val = grid[r][c]
+            text = str(val or "").strip()
+            colspan = 1
+            while (
+                c + colspan < ncols
+                and not covered[r][c + colspan]
+                and grid[r][c + colspan] is None
+            ):
+                colspan += 1
+            rowspan = 1
+            if text:
+                while r + rowspan < nrows and all(
+                    not covered[r + rowspan][cc] and grid[r + rowspan][cc] is None
+                    for cc in range(c, c + colspan)
+                ):
+                    rowspan += 1
+            for rr in range(r, r + rowspan):
+                for cc in range(c, c + colspan):
+                    covered[rr][cc] = True
+            attrs = ""
+            if colspan > 1:
+                attrs += f' colspan="{colspan}"'
+            if rowspan > 1:
+                attrs += f' rowspan="{rowspan}"'
+            td_chunks.append(f"<td{attrs}>{_html_escape_cell(text)}</td>")
+        tr_chunks.append(f"<tr>{''.join(td_chunks)}</tr>")
     return f"<table>{''.join(tr_chunks)}</table>", matrix
 
 
@@ -4447,7 +5044,7 @@ async def parse_timetable_document(
             except Exception:
                 pass
 
-    deduped = list({timetable_slot_key(s): s for s in collected}.values())[:300]
+    deduped = _merge_contiguous_timetable_slots(collected)[:300]
     if not deduped:
         raise ValidationError(
             "未能从文档中识别出有效课程排课，请确认文档包含课程名、星期与节次信息（或改用教务导课 / CSV / 截图 AI 导课）。"

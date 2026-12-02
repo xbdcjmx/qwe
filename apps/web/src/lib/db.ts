@@ -90,6 +90,31 @@ export interface MetaRecord {
   value: string;
 }
 
+export type FreeformPaperStyle = "dots" | "grid" | "lined" | "blank";
+
+export interface FreeformStickyNote {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  text: string;
+  color: string;
+}
+
+export interface FreeformBoardRecord {
+  id: string;
+  title: string;
+  courseId?: string | null;
+  courseName?: string | null;
+  paperStyle: FreeformPaperStyle;
+  strokes: InkStroke[];
+  stickyNotes: FreeformStickyNote[];
+  viewport?: { x: number; y: number; zoom: number };
+  createdAt: number;
+  updatedAt: number;
+}
+
 /** 处理endpointkind。 */
 function endpointForKind(kind: QueueKind, sessionId: string): string {
   switch (kind) {
@@ -112,6 +137,7 @@ class ScholarPulseDB extends Dexie {
   edgeMetrics!: Table<EdgeMetricsRecord, string>;
   meta!: Table<MetaRecord, string>;
   reviewQueue!: Table<OfflineFlashcardReview, number>;
+  freeformBoards!: Table<FreeformBoardRecord, string>;
 
   constructor(name: string) {
     super(name);
@@ -175,6 +201,15 @@ class ScholarPulseDB extends Dexie {
       edgeMetrics: "id, sessionId, updatedAt",
       meta: "key",
       reviewQueue: "++id, &idempotencyKey, cardId, reviewedAt, status",
+    });
+    this.version(5).stores({
+      queue:
+        "++id, &idempotencyKey, sessionId, kind, status, createdAt, nextRetryAt, claimedAt",
+      annotations: "id, sessionId, blockId",
+      edgeMetrics: "id, sessionId, updatedAt",
+      meta: "key",
+      reviewQueue: "++id, &idempotencyKey, cardId, reviewedAt, status",
+      freeformBoards: "id, courseId, updatedAt, createdAt",
     });
   }
 }

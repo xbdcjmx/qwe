@@ -728,17 +728,27 @@ export async function deleteTimetableSlot(
   });
 }
 
-/** 导入课表csv。 */
-export async function importTimetableCsv(csvText: string): Promise<TimetableImportResultOut> {
+/** 导入课表csv（支持可选覆盖已有课表与指定学期）。 */
+export async function importTimetableCsv(
+  csvText: string,
+  options?: { replaceExisting?: boolean; semesterId?: string | null },
+): Promise<TimetableImportResultOut> {
   const form = new FormData();
   form.append("file", new Blob([csvText], { type: "text/csv" }), "timetable.csv");
+  if (options?.replaceExisting) form.append("replace_existing", "true");
+  if (options?.semesterId) form.append("semester_id", options.semesterId);
   return uploadFile<TimetableImportResultOut>("/timetable/import/csv", form);
 }
 
-/** 导入课表ics。 */
-export async function importTimetableIcs(icsText: string): Promise<TimetableImportResultOut> {
+/** 导入课表ics（支持可选覆盖已有课表与指定学期）。 */
+export async function importTimetableIcs(
+  icsText: string,
+  options?: { replaceExisting?: boolean; semesterId?: string | null },
+): Promise<TimetableImportResultOut> {
   const form = new FormData();
   form.append("file", new Blob([icsText], { type: "text/calendar" }), "timetable.ics");
+  if (options?.replaceExisting) form.append("replace_existing", "true");
+  if (options?.semesterId) form.append("semester_id", options.semesterId);
   return uploadFile<TimetableImportResultOut>("/timetable/import/ics", form);
 }
 
@@ -766,17 +776,19 @@ export function previewTimetableDocument(
   return uploadFile<TimetableImagePreview>(`/timetable/import/document/preview${query}`, form);
 }
 
-/** 确认导入课表截图识别结果（自动归属至目标激活学期）。 */
+/** 确认导入课表截图/文档识别结果（支持指定学期及覆盖原有课表）。 */
 export function confirmTimetableImage(
   slots: TimetableSlotCreate[],
   allowConflicts: boolean,
   semesterId?: string | null,
+  replaceExisting = false,
 ): Promise<TimetableImportResultOut> {
   return typedCall<TimetableImportResultOut>("/timetable/import/image/confirm", {
     method: "POST",
     body: JSON.stringify({
       slots,
       allowConflicts,
+      replaceExisting,
       ...(semesterId ? { semesterId } : {}),
     }),
   });

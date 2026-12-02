@@ -43,6 +43,8 @@ export interface CalendarDayInfo {
 
 export interface CourseWithWeekFlag extends NormalizedCourse {
   isCurrentWeek: boolean;
+  /** 若由多段紧邻连堂记录合并而成（如 1–2 节与 3–4 节连成 1–4 节），保留全部原始记录 ID 便于编辑/删除 */
+  mergedIds?: string[];
 }
 
 export interface CourseGridCluster {
@@ -683,6 +685,61 @@ function sourcePriority(source?: CourseSource): number {
   return 0;
 }
 
+/** 合并同一天紧邻连堂的相同课程（例如 1–2 节 + 3–4 节连成 4 格，或 1 节 + 2 节 + 3 节连成 3 格）。 */
+function mergeAdjacentSameCourses(dayCourses: CourseWithWeekFlag[]): CourseWithWeekFlag[] {
+  if (dayCourses.length <= 1) return dayCourses;
+  const normMeta = (val?: string | null) => (val || "").trim().replace(/\s+/g, "").toLowerCase();
+  const compatMeta = (a?: string | null, b?: string | null) => {
+    const na = normMeta(a);
+    const nb = normMeta(b);
+    return !na || !nb || na === nb;
+  };
+  const sameWeeks = (a: number[], b: number[]) => {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (a[i] !== b[i]) return false;
+    }
+    return true;
+  };
+
+  const merged: CourseWithWeekFlag[] = [];
+  for (const item of dayCourses) {
+    const nameKey = normalizeCourseColorKey(item.name);
+    let targetIdx = -1;
+    for (let i = merged.length - 1; i >= 0; i -= 1) {
+      const prev = merged[i];
+      if (normalizeCourseColorKey(prev.name) !== nameKey) continue;
+      if (prev.isCurrentWeek !== item.isCurrentWeek) continue;
+      if (!compatMeta(prev.location, item.location) || !compatMeta(prev.teacher, item.teacher)) continue;
+      // 非本周展示时要求周次集合一致；本周展示时只要同一门课紧邻连堂即合并显示
+      if (!item.isCurrentWeek && !sameWeeks(prev.weeks, item.weeks)) continue;
+      if (item.startSection <= prev.endSection + 1 && prev.startSection <= item.endSection + 1) {
+        targetIdx = i;
+        break;
+      }
+    }
+
+    if (targetIdx >= 0) {
+      const prev = merged[targetIdx];
+      const prevIds = prev.mergedIds ?? (prev.id ? [prev.id] : []);
+      const nextIds = item.id ? [...prevIds, item.id] : prevIds;
+      const mergedWeeks = Array.from(new Set([...prev.weeks, ...item.weeks])).sort((a, b) => a - b);
+      merged[targetIdx] = {
+        ...prev,
+        startSection: Math.min(prev.startSection, item.startSection),
+        endSection: Math.max(prev.endSection, item.endSection),
+        teacher: prev.teacher || item.teacher || null,
+        location: prev.location || item.location || null,
+        weeks: mergedWeeks,
+        mergedIds: Array.from(new Set(nextIds)),
+      };
+    } else {
+      merged.push(item);
+    }
+  }
+  return merged;
+}
+
 /**
  * Group overlapping courses on the timetable grid and compute primary card + conflict count.
  */
@@ -708,11 +765,12 @@ export function groupOverlappingCourses(
 
   const clusters: CourseGridCluster[] = [];
   for (let day = 1; day <= 7; day += 1) {
-    const dayCourses = (byDay.get(day) || []).slice().sort((a, b) => {
+    const sortedDayCourses = (byDay.get(day) || []).slice().sort((a, b) => {
       if (a.startSection !== b.startSection) return a.startSection - b.startSection;
       if (a.endSection !== b.endSection) return a.endSection - b.endSection;
       return a.name.localeCompare(b.name);
     });
+    const dayCourses = mergeAdjacentSameCourses(sortedDayCourses);
 
     const visited = new Array<boolean>(dayCourses.length).fill(false);
     for (let i = 0; i < dayCourses.length; i += 1) {
