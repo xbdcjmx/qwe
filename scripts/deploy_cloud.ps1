@@ -303,7 +303,35 @@ echo "MODELS_SYNCED_OK"
         $zipName = "zhimai-web-$CleanOtaVer.zip"
         $zipPath = Join-Path $otaDir $zipName
         if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
-        Compress-Archive -Path (Join-Path $Root "apps\web\out\*") -DestinationPath $zipPath -CompressionLevel Optimal
+
+        # 严禁使用 PowerShell 5.1 Compress-Archive（会写入反斜杠 \ 导致 Android/Linux 解压后 CSS/JS 404）
+        Add-Type -AssemblyName System.IO.Compression
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $outRootFull = (Resolve-Path (Join-Path $Root "apps\web\out")).Path.TrimEnd("\", "/")
+        $zipArchive = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
+        $posixCount = 0
+        $hasNextStatic = $false
+        try {
+            $allFiles = Get-ChildItem -Path $outRootFull -Recurse -File
+            foreach ($f in $allFiles) {
+                $relPath = $f.FullName.Substring($outRootFull.Length + 1).Replace("\", "/")
+                if ($relPath.Contains("\")) { throw "OTA ZIP 路径含非法反斜杠：$relPath" }
+                if ($relPath.StartsWith("_next/static/")) { $hasNextStatic = $true }
+                [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                    $zipArchive,
+                    $f.FullName,
+                    $relPath,
+                    [System.IO.Compression.CompressionLevel]::Optimal
+                ) | Out-Null
+                $posixCount += 1
+            }
+        } finally {
+            $zipArchive.Dispose()
+        }
+        if (-not $hasNextStatic -or $posixCount -lt 5) {
+            throw "OTA ZIP 校验失败：缺少 _next/static/ 静态资源目录（entries=$posixCount）。"
+        }
+        Write-Host "OTA ZIP 已使用 POSIX 正斜杠打包完成（共 $posixCount 个文件，0 反斜杠）" -ForegroundColor Green
         $otaSha = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
         $otaSize = (Get-Item $zipPath).Length
         $otaPublishedAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")

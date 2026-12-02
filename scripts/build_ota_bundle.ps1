@@ -60,12 +60,28 @@ if (-not (Test-Path (Join-Path $OutDir "index.html"))) {
     throw "构建目录缺少 out/index.html，请检查 Next.js 静态导出配置。"
 }
 
-Write-Host "[2/4] 正在打包 ZIP 资源包..." -ForegroundColor Cyan
+Write-Host "[2/4] 正在打包 POSIX 标准 ZIP 资源包..." -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path $OtaDir | Out-Null
 $ZipName = "zhimai-web-$Version.zip"
 $ZipPath = Join-Path $OtaDir $ZipName
 if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
-Compress-Archive -Path (Join-Path $OutDir "*") -DestinationPath $ZipPath -CompressionLevel Optimal
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$OutRootFull = (Resolve-Path $OutDir).Path.TrimEnd("\", "/")
+$ZipArchive = [System.IO.Compression.ZipFile]::Open($ZipPath, [System.IO.Compression.ZipArchiveMode]::Create)
+try {
+    foreach ($f in (Get-ChildItem -Path $OutRootFull -Recurse -File)) {
+        $rel = $f.FullName.Substring($OutRootFull.Length + 1).Replace("\", "/")
+        [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+            $ZipArchive,
+            $f.FullName,
+            $rel,
+            [System.IO.Compression.CompressionLevel]::Optimal
+        ) | Out-Null
+    }
+} finally {
+    $ZipArchive.Dispose()
+}
 
 Write-Host "[3/4] 正在计算 SHA-256 校验值并写入 latest.json..." -ForegroundColor Cyan
 $Hash = (Get-FileHash -Path $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()

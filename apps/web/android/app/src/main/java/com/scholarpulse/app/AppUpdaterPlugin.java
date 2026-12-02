@@ -79,11 +79,12 @@ public class AppUpdaterPlugin extends Plugin {
             otaPrefs.edit().putInt(KEY_PENDING_BOOT_ATTEMPTS, attempts).commit();
         }
 
-        // 3. 验证本地热更新目录完整性，有效则确保 Capacitor WebView 指向该目录
+        // 3. 验证本地热更新目录完整性（必须同时包含 index.html 与 _next/static），否则自动回滚内置包
         if (activePath != null && !activePath.isEmpty()) {
             File dir = new File(activePath);
             File indexHtml = new File(dir, "index.html");
-            if (dir.isDirectory() && indexHtml.isFile()) {
+            File nextStatic = new File(dir, "_next/static");
+            if (dir.isDirectory() && indexHtml.isFile() && nextStatic.isDirectory()) {
                 String currentCapPath = capPrefs.getString(WebView.CAP_SERVER_PATH, "");
                 if (!activePath.equals(currentCapPath)) {
                     capPrefs.edit().putString(WebView.CAP_SERVER_PATH, activePath).commit();
@@ -172,8 +173,12 @@ public class AppUpdaterPlugin extends Plugin {
                 unzipSafely(tempZip, stagingDir);
 
                 File resolvedRoot = locateBundleRoot(stagingDir);
-                if (resolvedRoot == null || !new File(resolvedRoot, "index.html").isFile()) {
-                    throw new IOException("更新包内容不完整，缺少 index.html。");
+                File nextStaticDir = resolvedRoot != null ? new File(resolvedRoot, "_next/static") : null;
+                if (resolvedRoot == null
+                    || !new File(resolvedRoot, "index.html").isFile()
+                    || nextStaticDir == null
+                    || !nextStaticDir.isDirectory()) {
+                    throw new IOException("更新包内容不完整，缺少 index.html 或 _next/static 静态资源。");
                 }
 
                 File finalDir = new File(otaRoot, safeVer + "_" + System.currentTimeMillis());
@@ -374,12 +379,20 @@ public class AppUpdaterPlugin extends Plugin {
                 if (entryCount > 20_000) {
                     throw new IOException("更新包文件数量异常。");
                 }
-                File outFile = new File(destDir, entry.getName());
+                String normalizedName = entry.getName().replace('\\', '/');
+                while (normalizedName.startsWith("/")) {
+                    normalizedName = normalizedName.substring(1);
+                }
+                if (normalizedName.isEmpty()) {
+                    zis.closeEntry();
+                    continue;
+                }
+                File outFile = new File(destDir, normalizedName);
                 String canonicalOut = outFile.getCanonicalPath();
                 if (!canonicalOut.startsWith(canonicalDest)) {
                     throw new IOException("检测到非法压缩包路径，已阻止解压。");
                 }
-                if (entry.isDirectory()) {
+                if (entry.isDirectory() || normalizedName.endsWith("/")) {
                     if (!outFile.exists() && !outFile.mkdirs()) {
                         throw new IOException("无法创建解压子目录。");
                     }
