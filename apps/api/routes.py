@@ -7736,8 +7736,11 @@ async def list_session_events(
     )
     if event_type:
         stmt = stmt.where(ClassEvent.event_type == event_type)
-    if status:
-        stmt = stmt.where(ClassEvent.status == status)
+    if status and status != "all":
+        if status == "pending":
+            stmt = stmt.where(ClassEvent.status != "done")
+        else:
+            stmt = stmt.where(ClassEvent.status == status)
     rows = list((await db.execute(stmt)).scalars().all())
     cname = course.name if course else ""
     return [
@@ -7767,8 +7770,11 @@ async def list_homework(
         stmt = stmt.where(ClassEvent.course_id == course_id)
     elif not include_archived:
         stmt = stmt.where(or_(Course.id.is_(None), Course.is_archived.is_(False)))
-    if status:
-        stmt = stmt.where(ClassEvent.status == status)
+    if status and status != "all":
+        if status == "pending":
+            stmt = stmt.where(ClassEvent.status != "done")
+        else:
+            stmt = stmt.where(ClassEvent.status == status)
     rows = (await db.execute(stmt)).all()
     return [
         _class_event_out(
